@@ -173,6 +173,19 @@ describe("buildJudgeInput", () => {
     expect(text.split("\n")[0]).toMatch(/^L\d+: TRACE t1 · 200 spans/);
   });
 
+  it("shortens a single message with more content parts than a spread can pass as arguments", () => {
+    const content = Array.from({ length: 200_000 }, (_, i) => ({
+      type: "text",
+      text: `part ${i}`,
+    }));
+    const input = JSON.stringify([{ role: "user", content }]);
+    const { text } = buildJudgeInput("t1", row({ span_kind: "LLM", input }));
+
+    expect(text.length).toBeLessThanOrEqual(JUDGE_INPUT_BUDGET_CHARS);
+    expect(text.slice(0, 200)).toContain("input user:\npart 0\npart 1");
+    expect(text.slice(-200)).toContain("part 199999");
+  });
+
   it("samples a span with more messages than a spread can pass as arguments", () => {
     // One field per message: spreading this many into push() or Math.max() overflows the stack.
     const messages = Array.from({ length: 200_000 }, (_, i) => ({

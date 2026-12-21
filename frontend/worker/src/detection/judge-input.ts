@@ -155,8 +155,11 @@ function messageJson(message: Record<string, JsonValue>): string {
 function messageText(message: Record<string, JsonValue>): string {
   const { content } = message;
   const pieces: string[] = [];
-  if (Array.isArray(content)) pieces.push(...content.map(partText));
-  else if (content !== null && content !== undefined) pieces.push(compact(content));
+  if (Array.isArray(content)) {
+    for (const part of content) pieces.push(partText(part));
+  } else if (content !== null && content !== undefined) {
+    pieces.push(compact(content));
+  }
   const calls = message.tool_calls;
   if (Array.isArray(calls)) {
     for (const call of calls) {
