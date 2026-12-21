@@ -5,19 +5,33 @@ These are cross-module utilities — both `services/trace_reader.py` and
 spot rather than as private symbols inside any one caller.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+
+from fastapi import HTTPException
 
 
 def to_utc_naive(dt: datetime) -> datetime:
-    """Convert datetime to UTC naive datetime for ClickHouse comparison.
-
-    ClickHouse `DateTime64` parameters expect timezone-naive values; FastAPI's
-    auto-parser hands us aware values when the client passes an offset/Z suffix.
-    Drop the offset after normalizing to UTC.
-    """
+    """Normalize an offset or naive UTC timestamp for window arithmetic."""
     if dt.tzinfo is not None:
         return dt.astimezone(UTC).replace(tzinfo=None)
     return dt
+
+
+def bind_read_window(params: dict) -> dict:
+    """Bind [start_after, end_before) after building filters using the original keys."""
+    # clickhouse-connect strips the _64 suffix and sends fractional seconds.
+    # A naive datetime would be interpreted in the API server's local zone.
+    bound = params.copy()
+    for key in ("start_after", "end_before"):
+        if key not in bound:
+            continue
+        try:
+            stamp = to_utc_naive(bound.pop(key)).replace(tzinfo=UTC)
+            # Both >= and < need the first stored millisecond at or after the bound.
+            bound[key + "_64"] = stamp + timedelta(microseconds=-stamp.microsecond % 1000)
+        except OverflowError as exc:
+            raise HTTPException(status_code=422, detail=f"{key} is out of range") from exc
+    return bound
 
 
 def escape_ilike(value: str) -> str:

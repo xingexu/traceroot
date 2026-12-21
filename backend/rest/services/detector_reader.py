@@ -30,7 +30,7 @@ from rest.schemas.public import (
     FindingSummary,
     RCAResult,
 )
-from rest.sql_utils import to_utc_naive
+from rest.sql_utils import bind_read_window, to_utc_naive
 from shared.config import settings
 
 logger = logging.getLogger(__name__)
@@ -250,13 +250,13 @@ class DetectorReaderService:
             params["trace_id"] = trace_id
         if start_after is not None:
             base_conditions.append("timestamp >= {start_after:DateTime64(3)}")
-            params["start_after"] = to_utc_naive(start_after)
+            params["start_after"] = start_after
 
         # Post-dedup, version-sensitive filters (see the docstring).
         outer_conditions: list[str] = []
         if end_before is not None:
             outer_conditions.append("timestamp < {end_before:DateTime64(3)}")
-            params["end_before"] = to_utc_naive(end_before)
+            params["end_before"] = end_before
         if detector is not None:
             # Backend-owned resolution: match a finding whose payload contains any
             # of the resolved tokens by detectorName OR detectorId. The raw token is
@@ -284,6 +284,7 @@ class DetectorReaderService:
         """
 
         count_query = f"SELECT count() FROM ({deduped}){outer_where}"
+        params = bind_read_window(params)
         count_result = self._client.query(count_query, parameters=params)
         total = count_result.result_rows[0][0] if count_result.result_rows else 0
 
