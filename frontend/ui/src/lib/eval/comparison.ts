@@ -308,9 +308,13 @@ function resolveMeta(
   valueType: ScorerValueType,
 ): { valueType: ScorerValueType; direction: ScorerDirection } {
   const meta = metaByName.get(scorerName);
-  const vt = meta?.valueType ?? valueType;
-  const direction = meta?.direction ?? defaultDirection(vt);
-  return { valueType: vt, direction };
+  // Describe the values used for the verdict. A label transition has no
+  // direction even if a stale numeric declaration supplied one.
+  const direction =
+    valueType === "categorical"
+      ? "none"
+      : (meta?.direction ?? defaultDirection(meta?.valueType ?? valueType));
+  return { valueType, direction };
 }
 
 /** Directional numeric/boolean verdict. */
