@@ -62,6 +62,12 @@ traceroot: no API key provided — tracing is disabled. Set the TRACEROOT_API_KE
 
 **Fix:** create a key in the project you expect under **Settings → API Keys** on the same host the SDK sends to. [API authentication](/api-reference/authentication#errors) lists every status code.
 
+### Exports fail with 403 and "This API key is read-only"
+
+**Cause:** a read-only key can list traces, but the SDK needs permission to send them. Check the key's access under **Settings → API Keys** or the `key_scope` field from `GET /api/v1/public/whoami`.
+
+**Fix:** create an **Ingest** key in the same project, update the application's `TRACEROOT_API_KEY` and restart the process. See [API key access](/api-reference/authentication#project-api-key).
+
 ### Exports fail after you set `TRACEROOT_HOST_URL`
 
 **Cause:** the value points at the wrong service or includes a path. Both SDKs add `/api/v1/public/traces` to the value, so it must be an origin only. The default is `https://app.traceroot.ai`.
