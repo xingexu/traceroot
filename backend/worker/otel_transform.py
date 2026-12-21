@@ -162,16 +162,9 @@ _KNOWN_ATTRIBUTE_PREFIXES = {
     # sender-supplied marker out of the metadata blob the UI renders.
     "traceroot.source",
     "traceroot.git.",
-    "openinference.span.kind",
-    "session.id",
-    "session.user_id",
-    "user.id",
-    "input.value",
-    "output.value",
     "gen_ai.",
     "llm.token_count.",
     "decision.token_count.",
-    "llm.model_name",
     "llm.input_messages",
     "llm.output_messages",
 }
@@ -187,6 +180,13 @@ IGNORED_USAGE_METADATA_KEY = "traceroot.ignored_usage"
 # traceroot.llm.model_parameters, which must flow to metadata instead).
 _KNOWN_ATTRIBUTE_EXACT = frozenset(
     {
+        "openinference.span.kind",
+        "session.id",
+        "session.user_id",
+        "user.id",
+        "input.value",
+        "output.value",
+        "llm.model_name",
         INPUT_IS_NET_ATTRIBUTE,  # -> token/cost pipeline (parse_input_is_net)
         IGNORED_USAGE_METADATA_KEY,  # written only by ingest (resolve_usage)
         "traceroot.llm.model",  # -> model_name column + LLM span-kind detection
