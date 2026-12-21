@@ -420,6 +420,22 @@ const RESOLVED_GRADE = {
 };
 
 describe("POST complete — resolved scorer manifest", () => {
+  it("keeps a scorer resolved by a heartbeat between the completion's read and write", async () => {
+    const latency = { name: "latency", version: "v2", threshold: 100 };
+    storedRun().scorers = [{ name: "grade", version: "v1" }];
+    const read = store.evaluationRun.findFirst;
+    vi.spyOn(store.evaluationRun, "findFirst").mockImplementationOnce(async (args) => {
+      const snapshot = { ...(await read(args)) };
+      const heartbeat = await POST(makeRequest({ status: "running", scorers: [latency] }), params);
+      expect(heartbeat.status).toBe(200);
+      return snapshot;
+    });
+
+    const response = await POST(makeRequest({ ...FINISHED, scorers: [RESOLVED_GRADE] }), params);
+    expect(response.status).toBe(200);
+    expect(storedRun().scorers).toEqual([RESOLVED_GRADE, latency]);
+  });
+
   it("merges a manifest resolved during the run into the stored one", async () => {
     storedRun().scorers = [{ name: "grade", version: "v1" }]; // registered unresolved
 
