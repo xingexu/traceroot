@@ -82,6 +82,15 @@ describe("GET (list)", () => {
 describe("POST (upsert)", () => {
   const upsert = { dataset_id: "ds_abc", name: "Billing", key: "billing" };
 
+  it.each(["dataset_id", "name", "key"])(
+    "rejects an unpaired surrogate in %s before upsert",
+    async (field) => {
+      const res = await POST(jsonReq({ ...upsert, [field]: "qa\ud800" }));
+      expect(res.status).toBe(400);
+      expect(prismaMock.dataset.findUnique).not.toHaveBeenCalled();
+    },
+  );
+
   it("creates a new dataset, persisting and echoing the key", async () => {
     prismaMock.dataset.findUnique.mockResolvedValue(null);
     prismaMock.dataset.create.mockResolvedValue({

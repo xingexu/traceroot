@@ -217,6 +217,14 @@ describe("POST", () => {
     expect(data.clientDatasetId).toBe(stableDatasetId("support"));
   });
 
+  it("rejects a truncated name before opening the dataset for the replacement character", async () => {
+    prismaMock.dataset.findUnique.mockResolvedValue({ id: "existing", name: "qa\ufffd" });
+    const res = await POST(jsonReq({ name: "qa\ud800" }), params);
+    expect(res.status).toBe(400);
+    expect(prismaMock.dataset.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.dataset.create).not.toHaveBeenCalled();
+  });
+
   it("opens the existing dataset (200, no create) when the name already resolves to one", async () => {
     prismaMock.dataset.findUnique.mockResolvedValue({ id: "cuid1", name: "support" });
     const res = await POST(jsonReq({ name: "support" }), params);

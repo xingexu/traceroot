@@ -9,6 +9,7 @@ import {
 } from "@/lib/auth-helpers";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 import { stableDatasetId } from "@/lib/eval/dataset-id";
+import { LoneSurrogateError } from "@/lib/eval/canonical";
 
 type RouteParams = { params: Promise<{ projectId: string }> };
 
@@ -97,7 +98,13 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
   // rather than erroring — same name means the same dataset. `key` is stored as the
   // stable pre-image; the display `name` may later be renamed without changing identity.
   const key = parsed.data.name;
-  const clientDatasetId = stableDatasetId(key);
+  let clientDatasetId: string;
+  try {
+    clientDatasetId = stableDatasetId(key);
+  } catch (err) {
+    if (err instanceof LoneSurrogateError) return errorResponse(err.message, 400);
+    throw err;
+  }
 
   const existing = await prisma.dataset.findUnique({
     where: { projectId_clientDatasetId: { projectId, clientDatasetId } },

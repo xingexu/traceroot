@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma, type Prisma, PublicUpsertDatasetRequestSchema } from "@traceroot/core";
 import { requireEvalApiKeyProject } from "@/lib/eval/auth";
+import { LoneSurrogateError, rejectLoneSurrogate } from "@/lib/eval/canonical";
 import { listDatasetsPage } from "@/lib/eval/dataset-read";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 import { evalReadResponse } from "@/lib/eval/read-result";
@@ -48,6 +49,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
   }
   const c = parsed.data;
+  try {
+    rejectLoneSurrogate(c.dataset_id);
+    rejectLoneSurrogate(c.name);
+    if (c.key !== undefined) rejectLoneSurrogate(c.key);
+  } catch (err) {
+    if (err instanceof LoneSurrogateError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
+    throw err;
+  }
 
   const idWhere = { projectId, clientDatasetId: c.dataset_id };
   const select = {

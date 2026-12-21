@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { rejectLoneSurrogate } from "./canonical";
 
 /**
  * Derive a dataset's stable client id (`ds_…`) from its key.
@@ -14,6 +15,8 @@ import { createHash } from "crypto";
  * `key = key or name`), so a UI-created dataset uses its name as the key.
  */
 export function stableDatasetId(key: string): string {
+  // Match both SDKs: Node would otherwise hash the replacement character instead.
+  rejectLoneSurrogate(key);
   const digest = createHash("sha256").update(key, "utf8").digest("hex");
   return `ds_${digest.slice(0, 26)}`;
 }
