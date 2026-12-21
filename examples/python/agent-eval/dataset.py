@@ -60,10 +60,11 @@ def mentions(text, value) -> bool:
     Tolerates formatting: thousands separators are stripped, and trailing-zero
     differences match (1136.7, 1136.70, "$1,136.70" all match 1136.70).
     """
-    cleaned = str(text).replace(",", "")
-    for token in re.findall(r"-?\d+\.?\d*", cleaned):
+    # Only strip thousands separators within a price, so "495.20,378.90" stays two prices.
+    for token in re.findall(r"-?\$?\d+(?:,\d{3}(?!\d))*(?:\.\d+)?", str(text)):
+        number = token.replace(",", "").replace("$", "")
         try:
-            if abs(float(token) - float(value)) < 1e-6:
+            if abs(float(number) - float(value)) < 1e-6:
                 return True
         except ValueError:
             continue

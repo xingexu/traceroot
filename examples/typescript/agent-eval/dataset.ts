@@ -53,7 +53,7 @@ export function dataset(): Dataset {
  * differences match (1136.7, 1136.70, "$1,136.70" all match 1136.70).
  */
 export function mentions(text: string, value: number): boolean {
-  const cleaned = String(text).replace(/,/g, '');
-  const tokens = cleaned.match(/-?\d+\.?\d*/g) ?? [];
-  return tokens.some((token) => Math.abs(parseFloat(token) - value) < 1e-6);
+  // Only strip thousands separators within a price, so "495.20,378.90" stays two prices.
+  const tokens = String(text).match(/-?\$?\d+(?:,\d{3}(?!\d))*(?:\.\d+)?/g) ?? [];
+  return tokens.some((token) => Math.abs(Number(token.replace(/[$,]/g, '')) - value) < 1e-6);
 }
