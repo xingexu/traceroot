@@ -438,6 +438,27 @@ describe("buildJudgeInput", () => {
     });
   });
 
+  it("distinguishes an Anthropic tool error from a successful result with the same body", () => {
+    const content = "No matching customer for the supplied account number";
+    const input = (isError: boolean) =>
+      JSON.stringify([
+        {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "search", content, is_error: isError }],
+        },
+      ]);
+    const jsonl = [
+      row({ span_id: "parent", span_kind: "AGENT", input: input(true) }),
+      row({ parent_span_id: "parent", span_kind: "LLM", input: input(false) }),
+    ].join("\n");
+
+    const { text, stats } = buildJudgeInput("t1", jsonl);
+
+    expect(stats.collapsed_fields).toBe(0);
+    expect(text).toContain(`[tool error] ${content}`);
+    expect(text).toContain(`[tool result] ${content}`);
+  });
+
   it("shows a record that has a role field whole, not as an empty message", () => {
     const user = { id: 42, name: "Ann Lee", role: "admin", plan: "enterprise" };
     const jsonl = row({

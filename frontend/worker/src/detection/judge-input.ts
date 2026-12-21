@@ -133,7 +133,8 @@ function partText(part: JsonValue): string {
     return `[tool call] ${compact(tool ?? "")}(${compact(part.args ?? part.input ?? "")})`;
   }
   if (part.type === "tool-result" || part.type === "tool_result") {
-    return `[tool result${tool ? ` ${compact(tool)}` : ""}] ${compact(part.result ?? part.output ?? part.content ?? "")}`;
+    const label = part.is_error === true ? "tool error" : "tool result";
+    return `[${label}${tool ? ` ${compact(tool)}` : ""}] ${compact(part.result ?? part.output ?? part.content ?? "")}`;
   }
   if (part.type === "image" || part.type === "image_url" || part.type === "file") {
     return `[${part.type}]`;
