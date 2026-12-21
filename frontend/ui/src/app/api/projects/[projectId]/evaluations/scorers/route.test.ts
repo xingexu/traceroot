@@ -32,6 +32,7 @@ vi.mock("@/lib/auth-helpers", () => ({
 }));
 
 import { GET } from "./route";
+import { GET as getFamily } from "./[name]/route";
 import type { ScorerRow } from "@/lib/eval/scorer-registry";
 
 const params = { params: Promise.resolve({ projectId: "p1" }) };
@@ -88,6 +89,32 @@ it("aggregates observed scores into one row per (name, version) with usage and p
   // Exactly two queries — the catalog is never built per-scorer.
   expect(prismaMock.score.findMany).toHaveBeenCalledTimes(1);
   expect(prismaMock.evaluationRun.findMany).toHaveBeenCalledTimes(1);
+});
+
+it("uses the same newest definition in the catalog and family for tied start times", async () => {
+  prismaMock.score.findMany.mockResolvedValue([]);
+  const runs = ["run_a", "run_b"].map((id, index) => ({
+    id,
+    startedAt: new Date("2026-07-21T00:00:00Z"),
+    scorers: [{ name: "accuracy", version: "v1", model: index ? "new" : "old" }],
+  }));
+  // A stable sort can return equal timestamps in insertion order in both queries.
+  prismaMock.evaluationRun.findMany.mockImplementation(({ orderBy }) => {
+    const keys = Array.isArray(orderBy) ? orderBy : [orderBy];
+    const byId = keys.find((key) => key.id)?.id;
+    return byId === "desc" ? [...runs].reverse() : runs;
+  });
+
+  const [catalog] = await rows(await GET({} as never, params));
+  const family = await getFamily({} as never, {
+    params: Promise.resolve({ projectId: "p1", name: "accuracy" }),
+  });
+  const { versions } = await family.json();
+  expect([catalog.model, versions[0].model]).toEqual(["new", "new"]);
+  expect(prismaMock.evaluationRun.findMany.mock.calls[1][0].orderBy).toEqual([
+    { startedAt: "asc" },
+    { id: "asc" },
+  ]);
 });
 
 it("carries the SDK-declared config through from the run manifests", async () => {

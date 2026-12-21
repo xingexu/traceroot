@@ -19,7 +19,7 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
     include: {
       _count: { select: { runs: true } },
       runs: {
-        orderBy: { startedAt: "desc" },
+        orderBy: [{ startedAt: "desc" }, { id: "desc" }],
         take: 1,
         select: {
           id: true,

@@ -51,7 +51,7 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
     prisma.evaluationRun.findMany({
       where: { projectId },
       select: { scorers: true },
-      orderBy: { startedAt: "desc" },
+      orderBy: [{ startedAt: "desc" }, { id: "desc" }],
       take: MAX_MANIFEST_RUNS,
     }),
   ]);
