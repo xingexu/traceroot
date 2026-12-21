@@ -150,6 +150,7 @@ class TestFilterValues:
         kw = mock_discovery.get_distinct_span_values.call_args.kwargs
         assert kw["project_id"] == "p1"
         assert kw["column"] == "model_name"
+        assert kw["for_trace_filter"] is True
 
     def test_start_after_is_threaded_to_the_service(self, client, mock_discovery):
         mock_discovery.get_distinct_span_values.return_value = []

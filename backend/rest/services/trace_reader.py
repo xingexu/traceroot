@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 from db.clickhouse import get_clickhouse_client
 from db.clickhouse.query_settings import READ_QUERY_SETTINGS
-from rest.services.filters.translate import Predicate, build_conditions
+from rest.services.filters.translate import MAX_VALUE_LENGTH, Predicate, build_conditions
 from rest.sql_utils import escape_ilike, to_utc_naive
 from shared.enums import EVALUATION_SPAN_KINDS
 from shared.span_attributes import (
@@ -477,6 +477,9 @@ class TraceReaderService:
         # counting, so a since-updated row can't inflate a value's count or surface a stale
         # value. The column non-empty filter runs on the deduped (latest) value in the
         # outer query.
+        # Only span options feed the public trace filter. Trace dimensions
+        # belong to widgets, which allow longer strings.
+        length_guard = f"AND lengthUTF8(value) <= {MAX_VALUE_LENGTH}" if table == "spans" else ""
         query = f"""
             SELECT value, count() AS n
             FROM (
@@ -486,7 +489,7 @@ class TraceReaderService:
                 ORDER BY ch_update_time DESC
                 LIMIT 1 BY {dedup_keys}
             )
-            WHERE value IS NOT NULL AND value != ''
+            WHERE value IS NOT NULL AND value != '' {length_guard}
             GROUP BY value
             ORDER BY n DESC
             LIMIT {DISTINCT_VALUES_LIMIT}

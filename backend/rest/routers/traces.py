@@ -302,7 +302,11 @@ async def get_filter_values(
 
     service = get_trace_discovery_service()
     values = service.get_distinct_span_values(
-        project_id=project_id, column=column.name, start_after=start_after, end_before=end_before
+        project_id=project_id,
+        column=column.name,
+        start_after=start_after,
+        end_before=end_before,
+        for_trace_filter=True,
     )
     return {"field": field, "values": values}
 
