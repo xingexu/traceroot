@@ -96,6 +96,15 @@ export async function POST(request: Request) {
     return respond(existing, 200);
   }
 
+  // A pulled legacy UI dataset uses its row id as dataset_id. Creating an SDK
+  // row with that client id would shadow the original on the next publish.
+  // The SDK's fallback key can be the row id, so keep the UI's identity intact.
+  const legacy = await prisma.dataset.findFirst({
+    where: { id: c.dataset_id, projectId, clientDatasetId: null },
+    select,
+  });
+  if (legacy) return respond(legacy, 200);
+
   try {
     const created = await prisma.dataset.create({
       data: {

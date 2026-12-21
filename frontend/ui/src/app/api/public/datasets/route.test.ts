@@ -8,7 +8,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const prismaMock = vi.hoisted(() => ({
-  dataset: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+  dataset: {
+    findMany: vi.fn(),
+    findUnique: vi.fn(),
+    findFirst: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+  },
 }));
 const apiAuth = vi.hoisted(() => ({ requireEvalApiKeyProject: vi.fn() }));
 const prismaErr = vi.hoisted(() => ({ isPrismaKnownError: vi.fn(() => false) }));

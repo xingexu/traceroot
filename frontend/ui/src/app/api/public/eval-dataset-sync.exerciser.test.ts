@@ -117,6 +117,39 @@ describe("A2: upsert a dataset by client id", () => {
     expect((await readJson(again)).dataset_id).toBe("ds_01");
   });
 
+  it("keeps a pulled UI dataset on its original lineage when the SDK upserts before publish", async () => {
+    fakePrisma.dataset.rows.push({
+      id: "ui_row",
+      projectId: PROJECT_ID,
+      clientDatasetId: null,
+      key: null,
+      name: "billing",
+      currentVersionId: null,
+    });
+    const publish = (base: string | null, input: string) =>
+      publishVersion(
+        req({ base_version_id: base, changes: [{ op: "upsert", test_case_id: "tc_1", input }] }),
+        dsParams("ui_row"),
+      );
+    const first = await readJson(await publish(null, "original"));
+    const base = first.dataset_version_id as string;
+    const pulled = await readJson(await readVersion(getReq(), versionParams(base)));
+    expect(pulled.dataset_id).toBe("ui_row");
+
+    const upsert = await upsertDataset(
+      req({ dataset_id: pulled.dataset_id, name: "billing", key: pulled.dataset_id }),
+    );
+    expect(upsert.status).toBe(200);
+    expect(await readJson(upsert)).toMatchObject({ current_dataset_version_id: base, key: null });
+    expect(fakePrisma.dataset.rows).toHaveLength(1);
+    expect((await publish(base, "corrected")).status).toBe(201);
+    expect(fakePrisma.datasetVersion.rows.map((v) => v.datasetId)).toEqual(["ui_row", "ui_row"]);
+
+    const other = await upsertDataset(req({ dataset_id: "ui_row", name: "other" }, OTHER_KEY));
+    expect(other.status).toBe(201);
+    expect(fakePrisma.dataset.rows).toHaveLength(2);
+  });
+
   it("lets another project independently own the same client id (project-scoped, not global)", async () => {
     // client_dataset_id is unique per PROJECT (uq_dataset_project_client_id), not
     // globally, so a second project reusing "ds_shared" creates its own row
