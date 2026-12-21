@@ -19,7 +19,8 @@ def count_tokens(text: str | None, model: str) -> int:
         return 0
 
     if is_claude_model(model):
-        return len(text) // CLAUDE_CHARS_PER_TOKEN
+        # Even a one-character answer consumes a token.
+        return max(1, len(text) // CLAUDE_CHARS_PER_TOKEN)
 
     # OpenAI or unknown - use tiktoken
     try:

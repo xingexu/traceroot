@@ -1839,6 +1839,16 @@ class TestXAIModelIds:
 
 @patch("worker.tokens.pricing._load_cache", _mock_load_cache)
 class TestCalculateCost:
+    def test_short_claude_text_still_has_a_cost(self):
+        result = calculate_cost("claude-3-5-sonnet", "Hi", "Yes")
+        assert result["input_tokens"] == result["output_tokens"] == 1
+        assert result["total_tokens"] == 2
+        assert result["cost"] == pytest.approx(0.000018)
+
+        empty = calculate_cost("claude-3-5-sonnet", None, "")
+        assert empty["total_tokens"] == 0
+        assert empty["cost"] == 0
+
     def test_known_model_with_text(self):
         result = calculate_cost("gpt-4o", "Hello world", "Hi there")
         assert result["input_tokens"] is not None
