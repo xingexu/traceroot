@@ -37,18 +37,18 @@ Local `.git` auto-detection is a **development convenience only**. Production co
 Set them explicitly via environment variables:
 
 ```bash
-TRACEROOT_GIT_REPO=your-org/your-repo
-TRACEROOT_GIT_REF=9c1e4f2
+export TRACEROOT_GIT_REPO=your-org/your-repo
+export TRACEROOT_GIT_REF=9c1e4f2
 ```
 
 ## Git context in production
 
-Use **build-time injection**: inject the repo (static) and commit SHA (per-build) as environment variables at build time. The SDK reads them automatically — no code change required.
+Add these lines after the `FROM` instruction in the stage that runs your application. Set the repository once and pass the commit SHA on each build.
 
 ```dockerfile Dockerfile
 ARG GIT_SHA
-ENV TRACEROOT_GIT_REPO=your-org/your-repo   # static
-ENV TRACEROOT_GIT_REF=$GIT_SHA              # dynamic, per build
+ENV TRACEROOT_GIT_REPO=your-org/your-repo
+ENV TRACEROOT_GIT_REF=$GIT_SHA
 ```
 
 ```yaml .github/workflows/deploy.yml
@@ -56,7 +56,7 @@ ENV TRACEROOT_GIT_REF=$GIT_SHA              # dynamic, per build
   run: docker build --build-arg GIT_SHA=${{ github.sha }} -t myapp:${{ github.sha }} .
 ```
 
-In **GitHub Actions**, traceroot reads the standard `GITHUB_REPOSITORY` and `GITHUB_SHA` automatically — no Dockerfile change needed. On other CI/platform providers, use the build-time injection above.
+When the traced application runs directly on a **GitHub Actions** runner, the SDK reads `GITHUB_REPOSITORY` and `GITHUB_SHA` automatically. An image built on that runner needs the injection above or equivalent environment variables at runtime.
 
 Apply this to **every traced service**, including background workers and cron/queue consumers — not just your API server. Each process resolves git context independently.
 
