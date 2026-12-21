@@ -17,7 +17,7 @@ def ch(monkeypatch):
     from unittest.mock import MagicMock
 
     client = MagicMock()
-    client.query.return_value.result_rows = [("aa" * 16,)]
+    client.query.return_value.result_rows = [("aa" * 16, 0)]
     monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: client)
     monkeypatch.setattr("worker.detector_tasks.enqueue_detector_runs", MagicMock())
     monkeypatch.setattr("worker.ingest_tasks._publish_live_spans", MagicMock())
