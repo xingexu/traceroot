@@ -7,7 +7,7 @@ never appear in SQL text, so injection is structurally impossible.
 
 import math
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from db.clickhouse import get_clickhouse_client
@@ -179,6 +179,16 @@ def series_row_bound(
     return _bucket_count(granule_seconds, start_time, end_time) * groups
 
 
+def _window_bound(value: datetime) -> datetime:
+    """Bind a normalized UTC bound to the first stored millisecond at or after it."""
+    # Both >= start and < end need the ceiling when the requested instant falls
+    # between two DateTime64(3) ticks. Naive stamps would be read as local time.
+    try:
+        return value.replace(tzinfo=UTC) + timedelta(microseconds=-value.microsecond % 1000)
+    except OverflowError as e:
+        raise WidgetSpecError("time_range", "Window bound is out of range") from e
+
+
 def compile_widget_query(
     spec: WidgetSpec,
     project_id: str,
@@ -244,8 +254,10 @@ def compile_widget_query(
     view = REGISTRY[spec.view]
     params: dict[str, Any] = {
         "project_id": project_id,
-        "start_time": start_time,
-        "end_time": end_time,
+        # clickhouse-connect strips _64 from the parameter name and preserves
+        # fractional seconds. Plain datetime parameters lose the entire fraction.
+        "start_time_64": _window_bound(start_time),
+        "end_time_64": _window_bound(end_time),
     }
 
     # --- filters ---
