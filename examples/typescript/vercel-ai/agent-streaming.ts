@@ -119,6 +119,8 @@ async function runChatTurn(query: string): Promise<string> {
   return observe({ name: 'chat.turn', type: 'agent' }, async () => {
     const stream = streamText({
       model: openai('gpt-4o-mini'),
+      // Report stream errors through main's error handler instead of logging twice.
+      onError: () => {},
       experimental_telemetry: { isEnabled: true, functionId: 'chat_turn' },
       system:
         'You are a research assistant. Briefly acknowledge the request and say ' +
@@ -127,8 +129,9 @@ async function runChatTurn(query: string): Promise<string> {
     });
 
     let intro = '';
-    for await (const chunk of stream.textStream) {
-      intro += chunk;
+    for await (const part of stream.fullStream) {
+      if (part.type === 'error') throw part.error;
+      if (part.type === 'text-delta') intro += part.text;
     }
 
     const analyses = await researchPhase();
@@ -166,9 +169,9 @@ async function handleChatRequest(query: string): Promise<string> {
     // shares its traceId.
     turnPromise = runChatTurn(query);
 
-    // Simulate "stream opened / first byte sent → handler returns". The root
-    // span ends here, long before turnPromise resolves.
-    await delay(STREAM_OPEN_MS);
+    // Catch early failures while the stream opens. Longer turns continue
+    // detached after the simulated handler returns.
+    await Promise.race([turnPromise, delay(STREAM_OPEN_MS)]);
   });
 
   // Root span has now ended. Finish the detached work so spans actually export.
@@ -196,14 +199,17 @@ async function main() {
     );
   } finally {
     await TraceRoot.shutdown();
-    console.log('\n[Traces exported]');
-    console.log(
-      'Open the trace in the UI: the root POST /api/chat span ends ~' +
-      STREAM_OPEN_MS +
-      'ms in (the streamed response), while chat.turn and the whole research ' +
-      'fan-out keep running well after — all under the same trace.',
-    );
   }
+  console.log('\n[Traces exported]');
+  console.log(
+    'Open the trace in the UI: the root POST /api/chat span ends ~' +
+    STREAM_OPEN_MS +
+    'ms in (the streamed response), while chat.turn and the whole research ' +
+    'fan-out keep running well after — all under the same trace.',
+  );
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
