@@ -1,4 +1,4 @@
-"""Deploy-artifact guard: billing-aware services must receive ENABLE_BILLING.
+"""Deploy-artifact guards for the billing schedule and ENABLE_BILLING.
 
 ``rest`` is the only process that builds the REST rate limiter, and
 ``is_billing_enabled()`` treats an absent ``ENABLE_BILLING`` as enabled. If the
@@ -8,6 +8,12 @@ silently keeps the limiter on and gets throttled at the free tier. The unit
 suite never inspects deploy artifacts, so this guard fails fast if that plumbing
 regresses again.
 """
+
+
+def test_billing_schedule_defaults_to_minute_five(compose_environment):
+    # Quotes inside the interpolation reach node-cron as literal characters.
+    schedule = compose_environment("billing")["USAGE_METERING_CRON"]
+    assert schedule == "${USAGE_METERING_CRON:-5 * * * *}"
 
 
 def test_rest_service_receives_enable_billing(compose_environment):
