@@ -156,7 +156,8 @@ def test_migration_fails_fast_behind_an_active_table_reader(pg):
 
 def test_task_persists_receive_time_for_existing_trace_snapshots(pg, monkeypatch):
     s3, ch = MagicMock(), MagicMock()
-    ch.query.return_value.result_rows = [("aa" * 16,)]
+    # Existing trace lookup returns both trace_id and the stored evaluation flag.
+    ch.query.return_value.result_rows = [("aa" * 16, False)]
     monkeypatch.setattr("rest.services.s3.get_s3_service", lambda: s3)
     monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)
     monkeypatch.setattr("worker.detector_tasks.enqueue_detector_runs", MagicMock())
