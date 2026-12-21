@@ -57,16 +57,6 @@ async function registerRun(
   });
   if (!version) return { httpError: { message: "Dataset version not found", status: 400 } };
 
-  if (req.baseline_run_id) {
-    const baseline = await tx.evaluationRun.findFirst({
-      where: { id: req.baseline_run_id, projectId },
-      select: { id: true },
-    });
-    if (!baseline) {
-      return { httpError: { message: "Baseline run not found", status: 400 } };
-    }
-  }
-
   // An evaluation is identified by its stable (project, evaluation_key). Runs of the same
   // evaluation are additive (run #N) and comparable even when the dataset id churns (the
   // SDK may create a fresh Dataset each run); the per-run dataset/version is recorded on the
@@ -78,25 +68,15 @@ async function registerRun(
   // shards) cannot both insert and split the history: the loser gets P2002 and finds the
   // winner's row on replay.
   const evaluationKey = req.evaluation_key ?? req.evaluation_name;
-  const evaluation =
-    (await tx.evaluation.findUnique({
-      where: { projectId_evaluationKey: { projectId, evaluationKey } },
-      select: { id: true },
-    })) ??
-    (await tx.evaluation.create({
-      data: {
-        projectId,
-        datasetId: dataset.id,
-        name: req.evaluation_name,
-        evaluationKey,
-      },
-      select: { id: true },
-    }));
+  let evaluation = await tx.evaluation.findUnique({
+    where: { projectId_evaluationKey: { projectId, evaluationKey } },
+    select: { id: true },
+  });
 
   // Idempotency: re-registering with the same client_run_id returns the run. This
   // read only covers a retry that arrives after the original committed; a retry that
   // overlaps it misses here and is caught by uq_run_client_run_id on the insert.
-  if (req.client_run_id) {
+  if (evaluation && req.client_run_id) {
     const existing = await tx.evaluationRun.findUnique({
       where: {
         evaluationId_clientRunId: {
@@ -118,6 +98,23 @@ async function registerRun(
       };
     }
   }
+
+  // Only a new run needs a live baseline. Deleting a baseline clears its link
+  // on existing runs, which must still be reachable by their idempotency key.
+  if (req.baseline_run_id) {
+    const baseline = await tx.evaluationRun.findFirst({
+      where: { id: req.baseline_run_id, projectId },
+      select: { id: true },
+    });
+    if (!baseline) {
+      return { httpError: { message: "Baseline run not found", status: 400 } };
+    }
+  }
+
+  evaluation ??= await tx.evaluation.create({
+    data: { projectId, datasetId: dataset.id, name: req.evaluation_name, evaluationKey },
+    select: { id: true },
+  });
 
   const caseCount =
     req.case_count ?? (await tx.testCase.count({ where: { datasetVersionId: versionId } }));

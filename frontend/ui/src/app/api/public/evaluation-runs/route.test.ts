@@ -373,6 +373,30 @@ describe("run_number allocation", () => {
 });
 
 describe("client_run_id idempotency", () => {
+  it("replays a registration after its baseline has been deleted", async () => {
+    const baseline = await (await POST(post(body()))).json();
+    const request = body({
+      client_run_id: "sdk-run-1",
+      baseline_run_id: baseline.evaluation_run_id,
+    });
+    const original = await (await POST(post(request))).json();
+    // Deleting a baseline sets its dependents' baseline_run_id to null.
+    db.rows.evaluationRun.shift();
+    db.rows.evaluationRun[0].baselineRunId = null;
+
+    const replay = await POST(post(request));
+    expect(replay.status).toBe(201);
+    expect(await replay.json()).toEqual(original);
+    expect(db.rows.evaluationRun).toHaveLength(1);
+    expect(db.rows.evaluationRun[0].baselineRunId).toBeNull();
+  });
+
+  it("rejects a missing baseline before creating a new lineage", async () => {
+    const response = await POST(post(body({ client_run_id: "first", baseline_run_id: "gone" })));
+    expect(response.status).toBe(400);
+    expect(db.rows.evaluation).toHaveLength(0);
+  });
+
   it("returns the original run when the SDK retries after the first call committed", async () => {
     const first = await POST(post(body({ client_run_id: "sdk-run-1" })));
     const second = await POST(post(body({ client_run_id: "sdk-run-1" })));
