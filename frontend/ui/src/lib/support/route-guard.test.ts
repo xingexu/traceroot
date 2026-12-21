@@ -44,12 +44,19 @@ describe("support policy", () => {
       const route = withImpersonationPolicy(async () => {
         const first = await requireAuth();
         const second = await requireAuth();
-        expect(second).toEqual(first);
+        if (kind === "anonymous") {
+          // Each 401 has a fresh response stream with its own async resource IDs.
+          expect(second.error?.status).toBe(401);
+          expect(await second.error?.json()).toEqual({ error: "Unauthorized" });
+        } else {
+          expect(second).toEqual(first);
+        }
         expect(!!supportRequest.getStore()?.impersonation).toBe(kind === "impersonated");
         return first.error ?? NextResponse.json({ id: first.user.id });
       });
       const response = await route(new NextRequest("http://localhost/api/workspaces"));
       expect(response.status).toBe(kind === "anonymous" ? 401 : 200);
+      if (kind === "anonymous") expect(await response.json()).toEqual({ error: "Unauthorized" });
       expect(mocks.session).toHaveBeenCalledTimes(1);
       expect(supportRequest.getStore()).toBeUndefined();
     },
