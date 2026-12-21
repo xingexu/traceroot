@@ -170,6 +170,8 @@ def report_trace_activity(
         return
     redis_client = _redis()
     try:
+        if not _hold_claim(redis_client, key, token, CLAIM_TTL_SECONDS):
+            return
         if not record_tracking_start():
             _retry_or_release(self, redis_client, key, token, "reporting start not recorded")
             return
@@ -261,6 +263,20 @@ def record_tracking_start() -> bool:
     return True
 
 
+def _hold_claim(redis_client, key: str, token: str, ttl: int) -> bool:
+    """Renew our claim or reclaim an expired one if the task waited in the queue."""
+    try:
+        if redis_client.eval(_EXPIRE_IF_VALUE_LUA, 1, key, token, ttl):
+            return True
+        # Another batch may have claimed or reported this day in the meantime.
+        return bool(redis_client.set(key, token, nx=True, ex=ttl))
+    except redis_lib.RedisError as e:
+        # Reports are idempotent. A failed deduplication check should not
+        # discard the only report for a day.
+        logger.warning(f"Could not check trace activity claim: {e}")
+        return True
+
+
 def _retry_or_release(task, redis_client, key: str, token: str, reason: str) -> None:
     """Retry a failed report later, holding the claim; or give the claim up when out of retries.
 
@@ -280,7 +296,8 @@ def _retry_or_release(task, redis_client, key: str, token: str, reason: str) -> 
         logger.error(f"Trace activity report gave up after {retries} retries ({reason}): {key}")
         return
     countdown = min(RETRY_BASE_SECONDS * 2**retries, RETRY_MAX_SECONDS)
-    redis_client.eval(_EXPIRE_IF_VALUE_LUA, 1, key, token, countdown + CLAIM_TTL_SECONDS)
+    if not _hold_claim(redis_client, key, token, countdown + CLAIM_TTL_SECONDS):
+        return
     logger.warning(f"Trace activity report {reason}; retrying in {countdown}s: {key}")
     raise task.retry(countdown=countdown)
 

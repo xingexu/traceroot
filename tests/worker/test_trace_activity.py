@@ -246,6 +246,59 @@ class TestScheduleTraceActivityReport:
 
 
 class TestReportTraceActivity:
+    def test_a_failed_claim_check_does_not_drop_a_queued_report(
+        self, attempt, redis_store, web, monkeypatch
+    ):
+        def unavailable(*args):
+            raise trace_activity.redis_lib.ConnectionError("connection lost")
+
+        monkeypatch.setattr(redis_store, "eval", unavailable)
+        attempt()
+
+        assert len(web.reports()) == 1
+        assert redis_store.values[KEY] == REPORTED
+
+    @pytest.mark.parametrize("current", [REPORTED, "newer-report"])
+    def test_delayed_task_skips_a_day_already_handled_by_another_task(
+        self, attempt, web, redis_store, current
+    ):
+        redis_store.values[KEY] = current
+        redis_store.ttls[KEY] = 123
+
+        attempt(retries=1)
+
+        assert web.calls == []
+        assert redis_store.values[KEY] == current
+        assert redis_store.ttls[KEY] == 123
+
+    def test_delayed_task_reclaims_an_expired_day_through_backoff(
+        self, attempt, web, redis_store, queued
+    ):
+        del redis_store.values[KEY]
+        web.answer = 503
+
+        with pytest.raises(RetryScheduledError):
+            attempt()
+        schedule_trace_activity_report("proj-1", received_at=NOON)
+
+        assert len(web.reports()) == 1
+        assert queued == []
+        assert redis_store.values[KEY] == TOKEN
+        assert redis_store.ttls[KEY] == 60 + CLAIM_TTL_SECONDS
+
+    def test_failure_after_losing_the_claim_does_not_queue_another_retry(
+        self, monkeypatch, attempt, redis_store, web
+    ):
+        def superseded(secret, body):
+            redis_store.values[KEY] = "newer-report"
+            return httpx.Response(503)
+
+        monkeypatch.setattr(trace_activity, "_post_report", superseded)
+
+        attempt()
+
+        assert redis_store.values[KEY] == "newer-report"
+
     def test_sends_the_request_the_web_app_tests_against(self, attempt, web):
         attempt()
 
@@ -350,8 +403,11 @@ class TestReportTraceActivity:
 class TestReportingStart:
     """The cutoff: the worker tells the web app when it started reporting, before any report."""
 
-    def test_records_the_start_before_the_first_report_and_only_once(self, attempt, web):
+    def test_records_the_start_before_the_first_report_and_only_once(
+        self, attempt, web, redis_store
+    ):
         attempt()
+        redis_store.values[KEY] = TOKEN  # the next report's claim
         attempt()
 
         assert [call["url"] for call in web.calls] == [START_URL, REPORT_URL, REPORT_URL]
