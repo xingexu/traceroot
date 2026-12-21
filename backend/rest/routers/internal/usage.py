@@ -43,6 +43,18 @@ def _empty_breakdown() -> dict[str, SourceCount]:
     return {s: SourceCount() for s in ("user", "detector", "agent")}
 
 
+def _usage_bound(value: datetime, *, log: bool = False) -> str:
+    """First representable timestamp at or after either bound of a [start, end) read."""
+    # usage_log records whole seconds. Ingestion and detector tables store milliseconds.
+    tick_us = 1_000_000 if log else 1_000
+    stamp = to_utc_naive(value)
+    try:
+        stamp += timedelta(microseconds=-stamp.microsecond % tick_us)
+    except OverflowError as exc:
+        raise HTTPException(status_code=400, detail="Usage bound is out of range") from exc
+    return stamp.isoformat(" ", timespec="milliseconds" if stamp.microsecond else "seconds")
+
+
 @router.get(
     "/usage/total",
     response_model=UsageTotalResponse,
@@ -61,9 +73,8 @@ async def get_usage_total(
 
     ch = get_clickhouse_client()
 
-    # Format datetime without timezone for ClickHouse
-    start_str = to_utc_naive(start).strftime("%Y-%m-%d %H:%M:%S")
-    end_str = to_utc_naive(end).strftime("%Y-%m-%d %H:%M:%S")
+    start_str = _usage_bound(start)
+    end_str = _usage_bound(end)
 
     # An ID can be exported to multiple projects. Deduplicate pre-merge
     # versions within each project, as the usage log does.
@@ -111,9 +122,8 @@ async def get_usage_details(
 
     ch = get_clickhouse_client()
 
-    # Format datetime without timezone for ClickHouse
-    start_str = to_utc_naive(start).strftime("%Y-%m-%d %H:%M:%S")
-    end_str = to_utc_naive(end).strftime("%Y-%m-%d %H:%M:%S")
+    start_str = _usage_bound(start)
+    end_str = _usage_bound(end)
 
     # One scan per table, grouped by writer. The totals are the sum of the
     # buckets: an id within its project belongs to one source, so the sum is
@@ -375,9 +385,9 @@ async def get_usage_log_counts(
     """
     start_utc, end_utc = _utc_window(start, end)
     window = {
-        "start": start_utc.strftime(_FORMAT),
-        "end": end_utc.strftime(_FORMAT),
-        "lookback": (start_utc - USAGE_LOG_LOOKBACK).strftime(_FORMAT),
+        "start": _usage_bound(start_utc, log=True),
+        "end": _usage_bound(end_utc, log=True),
+        "lookback": _usage_bound(start_utc - USAGE_LOG_LOOKBACK, log=True),
     }
     # Off the event loop: the ClickHouse client is synchronous, and a REST pod
     # serves everything, OTLP ingest included, from one event loop.

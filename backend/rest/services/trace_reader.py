@@ -9,7 +9,7 @@ from typing import Literal
 from db.clickhouse import get_clickhouse_client
 from db.clickhouse.query_settings import READ_QUERY_SETTINGS
 from rest.services.filters.translate import MAX_VALUE_LENGTH, Predicate, build_conditions
-from rest.sql_utils import escape_ilike, to_utc_naive
+from rest.sql_utils import bind_read_window, escape_ilike, to_utc_naive
 from shared.enums import EVALUATION_SPAN_KINDS
 from shared.span_attributes import (
     SPAN_IDS_PATH,
@@ -509,7 +509,7 @@ class TraceReaderService:
             ORDER BY n DESC
             LIMIT {DISTINCT_VALUES_LIMIT}
         """
-        result = self._client.query(query, parameters=params)
+        result = self._client.query(query, parameters=bind_read_window(params))
         rows = [{"value": str(row[0]), "count": int(row[1])} for row in result.result_rows]
         # Bound the cache: drop expired entries, then evict oldest if still at capacity.
         self._distinct_cache = {k: v for k, v in self._distinct_cache.items() if v[0] > now}
@@ -759,7 +759,7 @@ class TraceReaderService:
         if not include_evaluations:
             conditions.append(_evaluation_exclusion(params))
 
-        return " AND ".join(conditions), params
+        return " AND ".join(conditions), bind_read_window(params)
 
     def matching_trace_ids(
         self,
@@ -1314,6 +1314,7 @@ class TraceReaderService:
             conditions.append(eval_exclusion)
 
         where_clause = " AND ".join(conditions)
+        params = bind_read_window(params)
 
         # Page the sessions FIRST (cheap: trace metadata only, deduped via LIMIT 1 BY
         # instead of FINAL), then dedupe the traces for that page of sessions and
@@ -1526,6 +1527,7 @@ class TraceReaderService:
             conditions.append(_evaluation_exclusion(params))
 
         where_clause = " AND ".join(conditions)
+        params = bind_read_window(params)
 
         # Step 1: Get all traces for this session with basic info.
         # Dedup both sides without FINAL: dedup this session's traces first, then
@@ -1718,13 +1720,14 @@ class TraceReaderService:
             params["start_after"] = to_utc_naive(start_after)
 
         if end_before:
-            conditions.append("t.trace_start_time <= {end_before:DateTime64(3)}")
+            conditions.append("t.trace_start_time < {end_before:DateTime64(3)}")
             params["end_before"] = to_utc_naive(end_before)
 
         if not include_evaluations:
             conditions.append(_evaluation_exclusion(params))
 
         where_clause = " AND ".join(conditions)
+        params = bind_read_window(params)
 
         # Page the users FIRST (trace_count / last_trace_time come from traces alone,
         # deduped via LIMIT 1 BY instead of FINAL), then sum span tokens/cost for only

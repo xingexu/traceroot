@@ -23,7 +23,7 @@ from rest.schemas.detectors import (
 )
 from rest.services.detector_reader import DETECTOR_ROWS, detector_rows
 from rest.services.trace_reader import _evaluation_exclusion, customer_traffic_only
-from rest.sql_utils import escape_ilike, to_utc_naive
+from rest.sql_utils import bind_read_window, escape_ilike
 from shared.secret_redaction import redact_records
 
 logger = logging.getLogger(__name__)
@@ -291,11 +291,11 @@ async def list_detector_runs(
 
     if start_after is not None:
         conditions.append("r.timestamp >= {start_after:DateTime64(3)}")
-        params["start_after"] = to_utc_naive(start_after)
+        params["start_after"] = start_after
 
     if end_before is not None:
         conditions.append("r.timestamp < {end_before:DateTime64(3)}")
-        params["end_before"] = to_utc_naive(end_before)
+        params["end_before"] = end_before
 
     if identified:
         conditions.append("r.finding_id IS NOT NULL")
@@ -341,6 +341,7 @@ async def list_detector_runs(
         ORDER BY r.timestamp DESC, r.run_id DESC
         LIMIT {{limit:Int32}} OFFSET {{offset:Int32}}
     """
+    params = bind_read_window(params)
     data_params = {**params, "limit": limit, "offset": offset}
     result = ch.query(data_query, parameters=data_params)
 
@@ -726,12 +727,12 @@ async def list_detector_window_summary(
     # FINAL across retries that re-stamp near a window boundary.
     params: dict = {
         "project_id": project_id,
-        "start_after": to_utc_naive(start_after),
+        "start_after": start_after,
     }
     window_conditions = ["ts >= {start_after:DateTime64(3)}"]
     if end_before is not None:
         window_conditions.append("ts < {end_before:DateTime64(3)}")
-        params["end_before"] = to_utc_naive(end_before)
+        params["end_before"] = end_before
     window_clause = " AND ".join(window_conditions)
 
     query = f"""
@@ -758,6 +759,7 @@ async def list_detector_window_summary(
         GROUP BY detector_id
     """
 
+    params = bind_read_window(params)
     result = ch.query(query, parameters=params)
     data: dict[str, dict] = {}
     for row in result.result_rows:
@@ -842,8 +844,8 @@ def list_trace_counts(
     params: dict = {
         "project_id": project_id,
         "detector_id": detector_id,
-        "start_after": to_utc_naive(start_after),
-        "end_before": to_utc_naive(end_before),
+        "start_after": start_after,
+        "end_before": end_before,
         "tz": tz,
     }
     # Same customer-traffic and evaluation exclusions the Traces list applies, so the
@@ -877,6 +879,7 @@ def list_trace_counts(
     counted = "uniqExact(id)"
     window_clause = "ts >= {start_after:DateTime64(3)} AND ts < {end_before:DateTime64(3)}"
 
+    params = bind_read_window(params)
     if granularity == "day":
         # Unaffected by DST: a local day never repeats, so no offset is needed and
         # day buckets stay exactly the plain "YYYY-MM-DD" they always were.

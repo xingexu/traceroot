@@ -87,7 +87,7 @@ class TestWaitingHits:
         mock_ch.query.side_effect = [_result([], RUN_COLS)]
         resp = client.get(
             f"{BASE}/waiting-hits",
-            params={"project_id": "p1", "detector_id": "d1", "since_ms": 1_000, "limit": 50},
+            params={"project_id": "p1", "detector_id": "d1", "since_ms": 1_001, "limit": 50},
             headers=HEADERS,
         )
         assert resp.json() == {"data": []}
@@ -112,7 +112,7 @@ class TestWaitingHits:
             < sql.index("finding_id IS NOT NULL")
         )
         assert "ORDER BY timestamp_ms, run_id" in sql
-        assert params["since"] == datetime(1970, 1, 1, 0, 0, 1, tzinfo=UTC)
+        assert params["since_64"] == datetime(1970, 1, 1, 0, 0, 1, 1000, tzinfo=UTC)
         assert params["limit"] == 50
         assert params["project_id"] == "p1" and params["detector_id"] == "d1"
 
@@ -284,7 +284,7 @@ class TestReassign:
             "project_id": "p1",
             "detector_id": "d1",
             "signal_id": "s2",
-            "assigned_at": datetime(2026, 9, 21, 14, 13, 20, 123000, tzinfo=UTC),
+            "assigned_at_64": datetime(2026, 9, 21, 14, 13, 20, 123000, tzinfo=UTC),
             "run_ids": ["r1", "r2"],
         }
 
@@ -333,7 +333,7 @@ class TestUnsettledRuns:
         assert "run_id IN (" in assignments and "finding_id IN" in assignments
         params = mock_ch.query.call_args.kwargs["parameters"]
         assert params["finding_ids"] == ["f1", "f2"]
-        assert params["since"] == datetime.fromtimestamp(0.5, tz=UTC)
+        assert params["since_64"] == datetime.fromtimestamp(0.5, tz=UTC)
 
     def test_rejects_an_empty_or_oversized_finding_list(self, client):
         for ids in ([], ["f"] * 501):

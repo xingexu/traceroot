@@ -10,7 +10,7 @@ import inspect
 import json
 import logging
 import typing
-from datetime import datetime
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
@@ -137,14 +137,31 @@ class TestListDetectorRuns:
             params={
                 "project_id": "p1",
                 "detector_id": "d1",
-                "start_after": "2026-04-01T00:00:00Z",
-                "end_before": "2026-05-01T00:00:00Z",
+                "start_after": "2026-04-01T02:00:00.199999+02:00",
+                "end_before": "2026-04-01T00:00:00.999001Z",
             },
             headers={"X-Internal-Secret": secret},
         )
         data_sql = mock_ch.query.call_args_list[0].args[0]
         assert "r.timestamp >= {start_after:DateTime64(3)}" in data_sql
         assert "r.timestamp < {end_before:DateTime64(3)}" in data_sql
+        for call in mock_ch.query.call_args_list:
+            params = call.kwargs["parameters"]
+            assert params["start_after_64"] == datetime(2026, 4, 1, microsecond=200000, tzinfo=UTC)
+            assert params["end_before_64"] == datetime(2026, 4, 1, second=1, tzinfo=UTC)
+
+    def test_unrepresentable_end_is_rejected_before_query(self, client, mock_ch, secret):
+        response = client.get(
+            "/api/v1/internal/detector-runs",
+            params={
+                "project_id": "p1",
+                "detector_id": "d1",
+                "end_before": datetime.max.isoformat(),
+            },
+            headers={"X-Internal-Secret": secret},
+        )
+        assert response.status_code == 422
+        mock_ch.query.assert_not_called()
 
     def test_no_filters_means_no_extra_where(self, client, mock_ch, secret):
         """Bare query should have only project_id + detector_id conditions."""
@@ -631,7 +648,7 @@ class TestListDetectorWindowSummary:
         # The window upper bound is applied to the collapsed timestamp (ts), not
         # the raw rows.
         assert "ts <" in sql
-        assert "end_before" in params
+        assert "end_before_64" in params
 
     def test_omits_end_before_when_absent(self, client, mock_ch, secret):
         mock_ch.query.side_effect = [self._fake_aggregate([])]
@@ -647,7 +664,7 @@ class TestListDetectorWindowSummary:
         sql = call_args.args[0] if call_args.args else call_args.kwargs.get("query")
         params = call_args.kwargs.get("parameters", {})
         assert "ts <" not in sql
-        assert "end_before" not in params
+        assert "end_before_64" not in params
 
     def test_requires_internal_secret(self, client, mock_ch):
         resp = client.get(
@@ -999,7 +1016,7 @@ class TestListTraceCounts:
         sql, params = self._sql(client, mock_ch, secret, detector_id="d-a")
         assert "ts >= {start_after:DateTime64(3)}" in sql
         assert "ts < {end_before:DateTime64(3)}" in sql
-        assert "start_after" in params and "end_before" in params
+        assert "start_after_64" in params and "end_before_64" in params
 
     def test_requires_internal_secret(self, client, mock_ch):
         resp = client.get(
@@ -1860,16 +1877,16 @@ class TestUsageBillsEveryStoredRow:
             "/api/v1/internal/usage/details",
             params={
                 "project_ids": "p1",
-                "start": "2026-07-01T02:00:00+02:00",
-                "end": "2026-08-01T02:00:00+02:00",
+                "start": "2026-07-01T02:00:00.199999+02:00",
+                "end": "2026-08-01T02:00:00.401+02:00",
             },
             headers={"X-Internal-Secret": secret},
         )
         assert resp.status_code == 200
         for call in mock_ch.query.call_args_list:
             params = call.kwargs["parameters"]
-            assert params["start"] == "2026-07-01 00:00:00"
-            assert params["end"] == "2026-08-01 00:00:00"
+            assert params["start"] == "2026-07-01 00:00:00.200"
+            assert params["end"] == "2026-08-01 00:00:00.401"
 
     def test_usage_total_bounds_are_normalized_to_utc(self, client, mock_ch, secret):
         mock_ch.query.side_effect = [_make_query_result([(0,)], ["total"])]

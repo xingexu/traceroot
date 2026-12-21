@@ -16,7 +16,7 @@ from rest.services.trace_reader import (
     default_lookback_start,
     discovery_cache_window,
 )
-from rest.sql_utils import to_utc_naive
+from rest.sql_utils import bind_read_window, to_utc_naive
 
 # Every discovery answer: cap the option list and cache briefly. A picker only needs the
 # frequent entries, and the GROUP BY over spans is the heavy part. The cap bounds the
@@ -329,7 +329,9 @@ class TraceDiscoveryService:
             ORDER BY n DESC
             LIMIT {DISCOVERY_LIMIT}
         """
-        result = self._client.query(query, parameters=params, settings=READ_QUERY_SETTINGS)
+        result = self._client.query(
+            query, parameters=bind_read_window(params), settings=READ_QUERY_SETTINGS
+        )
         rows = [{"value": str(row[0]), "count": int(row[1])} for row in result.result_rows]
         self._cache_put(cache_key, rows)
         return rows
@@ -424,7 +426,9 @@ class TraceDiscoveryService:
             ORDER BY n DESC
             LIMIT {DISCOVERY_LIMIT}
         """
-        result = self._client.query(query, parameters=params, settings=READ_QUERY_SETTINGS)
+        result = self._client.query(
+            query, parameters=bind_read_window(params), settings=READ_QUERY_SETTINGS
+        )
         rows = [{"value": str(row[0]), "count": int(row[1])} for row in result.result_rows]
         self._cache_put(cache_key, rows)
         return rows

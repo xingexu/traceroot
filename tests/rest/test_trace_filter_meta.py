@@ -279,9 +279,9 @@ class TestGetDistinctSpanValues:
         mock_client.query.return_value.result_rows = []
         svc = self._service(monkeypatch, mock_client)
 
-        before = datetime.now(UTC).replace(tzinfo=None)
+        before = datetime.now(UTC)
         svc.get_distinct_span_values(project_id="p1", column="model_name")
-        after = datetime.now(UTC).replace(tzinfo=None)
+        after = datetime.now(UTC)
 
         sql, kwargs = mock_client.query.call_args
         assert "span_start_time >= {start_after:DateTime64(3)}" in sql[0]
@@ -289,7 +289,7 @@ class TestGetDistinctSpanValues:
             before - timedelta(hours=DEFAULT_SPAN_SCAN_LOOKBACK_HOURS),
             after - timedelta(hours=DEFAULT_SPAN_SCAN_LOOKBACK_HOURS),
         )
-        assert lo <= kwargs["parameters"]["start_after"] <= hi
+        assert lo <= kwargs["parameters"]["start_after_64"] <= hi + timedelta(milliseconds=1)
 
     def test_end_before_only_defaults_start_relative_to_it(self, monkeypatch):
         from datetime import datetime, timedelta
@@ -304,7 +304,9 @@ class TestGetDistinctSpanValues:
         svc.get_distinct_span_values(project_id="p1", column="model_name", end_before=end)
 
         params = mock_client.query.call_args.kwargs["parameters"]
-        assert params["start_after"] == end - timedelta(hours=DEFAULT_SPAN_SCAN_LOOKBACK_HOURS)
+        assert params["start_after_64"] == end.replace(tzinfo=UTC) - timedelta(
+            hours=DEFAULT_SPAN_SCAN_LOOKBACK_HOURS
+        )
 
     def test_start_after_adds_a_time_bound(self, monkeypatch):
         mock_client = MagicMock()
@@ -316,7 +318,7 @@ class TestGetDistinctSpanValues:
         )
         sql, kwargs = mock_client.query.call_args
         assert "span_start_time >= {start_after:DateTime64(3)}" in sql[0]
-        assert kwargs["parameters"]["start_after"] is not None
+        assert kwargs["parameters"]["start_after_64"] is not None
 
     def test_end_before_adds_an_upper_time_bound(self, monkeypatch):
         mock_client = MagicMock()
@@ -331,7 +333,7 @@ class TestGetDistinctSpanValues:
         )
         sql, kwargs = mock_client.query.call_args
         assert "span_start_time < {end_before:DateTime64(3)}" in sql[0]
-        assert kwargs["parameters"]["end_before"] == datetime(2026, 6, 2)
+        assert kwargs["parameters"]["end_before_64"] == datetime(2026, 6, 2, tzinfo=UTC)
 
     def test_subminute_window_jitter_reuses_the_cache(self, monkeypatch):
         """Sub-minute jitter in the window (the UI recomputes "now" each render) must
@@ -438,9 +440,9 @@ class TestGetDistinctTraceValues:
         mock_client.query.return_value.result_rows = []
         svc = self._service(monkeypatch, mock_client)
 
-        before = datetime.now(UTC).replace(tzinfo=None)
+        before = datetime.now(UTC)
         svc.get_distinct_trace_values(project_id="p1", column="user_id")
-        after = datetime.now(UTC).replace(tzinfo=None)
+        after = datetime.now(UTC)
 
         sql, kwargs = mock_client.query.call_args
         assert "trace_start_time >= {start_after:DateTime64(3)}" in sql[0]
@@ -448,7 +450,7 @@ class TestGetDistinctTraceValues:
             before - timedelta(hours=DEFAULT_SPAN_SCAN_LOOKBACK_HOURS),
             after - timedelta(hours=DEFAULT_SPAN_SCAN_LOOKBACK_HOURS),
         )
-        assert lo <= kwargs["parameters"]["start_after"] <= hi
+        assert lo <= kwargs["parameters"]["start_after_64"] <= hi + timedelta(milliseconds=1)
 
     def test_window_bounds_are_applied(self, monkeypatch):
         mock_client = MagicMock()
@@ -464,7 +466,7 @@ class TestGetDistinctTraceValues:
         sql, kwargs = mock_client.query.call_args
         assert "trace_start_time >= {start_after:DateTime64(3)}" in sql[0]
         assert "trace_start_time < {end_before:DateTime64(3)}" in sql[0]
-        assert kwargs["parameters"]["end_before"] == datetime(2026, 6, 2)
+        assert kwargs["parameters"]["end_before_64"] == datetime(2026, 6, 2, tzinfo=UTC)
 
     def test_span_and_trace_caches_do_not_collide(self, monkeypatch):
         """Same column name on both tables must be two cache entries, not one."""
@@ -774,8 +776,8 @@ class TestGetDistinctMetadataKeys:
         assert "span_start_time < {end_before:DateTime64(3)}" in sql[0]
         assert "trace_start_time >= {start_after:DateTime64(3)}" in sql[0]
         assert "trace_start_time < {end_before:DateTime64(3)}" in sql[0]
-        assert kwargs["parameters"]["start_after"] == datetime(2026, 6, 1)
-        assert kwargs["parameters"]["end_before"] == datetime(2026, 6, 2)
+        assert kwargs["parameters"]["start_after_64"] == datetime(2026, 6, 1, tzinfo=UTC)
+        assert kwargs["parameters"]["end_before_64"] == datetime(2026, 6, 2, tzinfo=UTC)
 
     def test_detector_self_traces_are_excluded_from_both_halves(self, monkeypatch):
         """A suggestion list is customer-facing, and internal telemetry carries keys the
@@ -797,17 +799,21 @@ class TestGetDistinctMetadataKeys:
         mock_client.query.return_value.result_rows = []
         svc = self._service(monkeypatch, mock_client)
 
-        before = datetime.now(UTC).replace(tzinfo=None)
+        before = datetime.now(UTC)
         svc.get_distinct_metadata_keys(project_id="p1")
-        after = datetime.now(UTC).replace(tzinfo=None)
+        after = datetime.now(UTC)
 
         sql, kwargs = mock_client.query.call_args
         assert "span_start_time >= {start_after:DateTime64(3)}" in sql[0]
         assert "trace_start_time >= {start_after:DateTime64(3)}" in sql[0]
         lookback = timedelta(hours=DEFAULT_SPAN_SCAN_LOOKBACK_HOURS)
-        assert before - lookback <= kwargs["parameters"]["start_after"] <= after - lookback
+        assert (
+            before - lookback
+            <= kwargs["parameters"]["start_after_64"]
+            <= after - lookback + timedelta(milliseconds=1)
+        )
         # One binding serves both halves, so they cannot drift onto different windows.
-        assert "start_after" in kwargs["parameters"]
+        assert "start_after_64" in kwargs["parameters"]
 
     def test_end_before_only_defaults_start_relative_to_it(self, monkeypatch):
         from rest.services.trace_reader import DEFAULT_SPAN_SCAN_LOOKBACK_HOURS
@@ -820,7 +826,9 @@ class TestGetDistinctMetadataKeys:
         svc.get_distinct_metadata_keys(project_id="p1", end_before=end)
 
         params = mock_client.query.call_args.kwargs["parameters"]
-        assert params["start_after"] == end - timedelta(hours=DEFAULT_SPAN_SCAN_LOOKBACK_HOURS)
+        assert params["start_after_64"] == end.replace(tzinfo=UTC) - timedelta(
+            hours=DEFAULT_SPAN_SCAN_LOOKBACK_HOURS
+        )
 
     def test_query_excludes_empty_keys_and_respects_the_cap(self, monkeypatch):
         from rest.services.trace_discovery import DISCOVERY_LIMIT
@@ -896,7 +904,7 @@ class TestDiscoveryWindowRuleIsShared:
     def _bound_window(self, mock_client) -> dict:
         """The window parameters the last query actually bound."""
         params = mock_client.query.call_args.kwargs["parameters"]
-        return {k: v for k, v in params.items() if k in ("start_after", "end_before")}
+        return {k: v for k, v in params.items() if k in ("start_after_64", "end_before_64")}
 
     def test_a_value_dropdown_and_key_discovery_default_the_same_lower_bound(self, monkeypatch):
         """An absent lower bound is defaulted, never left open, and defaulted identically:
@@ -912,7 +920,9 @@ class TestDiscoveryWindowRuleIsShared:
         keys_window = self._bound_window(mock_client)
 
         assert dropdown_window == keys_window
-        assert dropdown_window["start_after"] < end  # defaulted, not left open
+        assert dropdown_window["start_after_64"] < end.replace(
+            tzinfo=UTC
+        )  # defaulted, not left open
 
 
 class TestGetTraceDiscoveryService:
