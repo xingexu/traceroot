@@ -126,8 +126,10 @@ describe("result → dataset: update_existing_case", () => {
     // Values are JSON-encoded on write so their type round-trips on pull.
     expect(cases[0].expected).toBe('"revised expected"');
     expect(cases[0].input).toBe("orig input"); // unsupplied input unchanged
+    expect(cases[0].review).toBe("needs_review");
     // The old version's snapshot is untouched (immutability).
     expect(casesIn("dv1")[0].expected).toBe("orig expected");
+    expect(casesIn("dv1")[0].review).toBe("ready");
   });
 });
 

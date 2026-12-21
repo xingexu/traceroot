@@ -83,6 +83,10 @@ it("returns each lineage with its dataset name, run count, and latest run", asyn
   const row = (await rows(res))[0];
   expect(row).toMatchObject({ id: "eval_1", datasetName: "support", runCount: 4 });
   expect(row.latestRun).toMatchObject({ id: "run_4", runNumber: 4 });
+  expect(prismaMock.evaluation.findMany.mock.calls[0][0].include.runs.orderBy).toEqual([
+    { startedAt: "desc" },
+    { id: "desc" },
+  ]);
 });
 
 it("reports a null latest run for a lineage that has never run", async () => {

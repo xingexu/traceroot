@@ -44,7 +44,8 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
     prisma.evaluationRun.findMany({
       where: { projectId },
       select: { scorers: true },
-      orderBy: { startedAt: "asc" },
+      // Inverse of the catalog's newest-first order, including ties.
+      orderBy: [{ startedAt: "asc" }, { id: "asc" }],
     }),
   ]);
 

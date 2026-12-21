@@ -657,8 +657,32 @@ describe("cross-side type mismatch", () => {
     // Both sides are observed as numeric despite the declared metadata — the delta
     // reflects the real numbers, not a `value ? 1 : 0` coercion that would collapse
     // both truthy values to "unchanged".
+    expect(cell.valueType).toBe("numeric");
     expect(cell.delta).toBeCloseTo(-0.6);
     expect(cell.classification).toBe("regressed");
+  });
+
+  it("returns a label transition as categorical even under a numeric declaration", () => {
+    const scorers: ComparisonScorerMeta[] = [
+      { name: "grade", version: "v1", valueType: "numeric", direction: "higher_is_better" },
+    ];
+    const label = (value: string) =>
+      result("a", { scores: [score("grade", { stringValue: value, scorerVersion: "v1" })] });
+    const out = compareRuns(
+      build({
+        candidate: run({ scorers }),
+        baseline: run({ id: "run_base", runNumber: 1, scorers }),
+        candidateResults: [label("good")],
+        baselineResults: [label("fair")],
+      }),
+    );
+    const policy = { valueType: "categorical", direction: "none" };
+    expect(out.results[0].scorerCells[0]).toMatchObject({
+      ...policy,
+      classification: "changed",
+      transition: { from: "fair", to: "good" },
+    });
+    expect(out.comparison.scorers[0]).toMatchObject(policy);
   });
 });
 

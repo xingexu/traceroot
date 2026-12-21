@@ -160,6 +160,16 @@ describe("GET", () => {
     });
   });
 
+  it("matches search punctuation literally in dataset names and descriptions", async () => {
+    const query = new URLSearchParams({ search_query: " C:\\QA_32% " });
+    await GET(getReq(query.toString()), params);
+
+    const filter = { contains: "C:\\\\QA\\_32\\%", mode: "insensitive" };
+    const where = { projectId: "p1", OR: [{ name: filter }, { description: filter }] };
+    expect(listArgs().where).toEqual(where);
+    expect(prismaMock.dataset.count).toHaveBeenCalledWith({ where });
+  });
+
   it("ignores a whitespace-only search query", async () => {
     await GET(getReq("search_query=%20%20"), params);
     expect(listArgs().where).toEqual({ projectId: "p1" });
@@ -215,6 +225,14 @@ describe("POST", () => {
     expect(data.name).toBe("support");
     expect(data.key).toBe("support");
     expect(data.clientDatasetId).toBe(stableDatasetId("support"));
+  });
+
+  it("rejects a truncated name before opening the dataset for the replacement character", async () => {
+    prismaMock.dataset.findUnique.mockResolvedValue({ id: "existing", name: "qa\ufffd" });
+    const res = await POST(jsonReq({ name: "qa\ud800" }), params);
+    expect(res.status).toBe(400);
+    expect(prismaMock.dataset.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.dataset.create).not.toHaveBeenCalled();
   });
 
   it("opens the existing dataset (200, no create) when the name already resolves to one", async () => {

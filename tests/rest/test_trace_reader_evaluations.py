@@ -196,6 +196,16 @@ class TestListTraces:
             assert f"{column} <= {{end_before:DateTime64(3)}}" in sub
         assert "+ INTERVAL" not in sub
 
+    def test_id_lookup_without_a_window_bounds_both_halves_by_id(self):
+        svc = _service_with_mock_client()
+        svc._client.query.side_effect = _rows([], [[0]])
+        svc.list_traces(project_id="p1", trace_ids=["t1", "t2"])
+
+        for sql, _ in _queries(svc):
+            sub = _exclusion_subselect(sql)
+            assert "FROM spans" in sub
+            assert sub.count("trace_id IN {trace_ids:Array(String)}") == 2
+
     def test_open_window_reads_unbounded_traces_half_only(self):
         """No window start, no spans half: unbounded it would read the project's whole
         span history on every request. The traces half stays unbounded, since a bounded

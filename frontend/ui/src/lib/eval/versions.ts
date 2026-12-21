@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { prisma, type Prisma, type TestCase } from "@traceroot/core";
 import { versionSnowflakeFromMs } from "./snowflake";
 import { decodeJsonValue } from "./json-value";
@@ -48,6 +49,17 @@ export type TestCaseSeed = {
   createTime?: Date;
 };
 
+/** Edits without an explicit review may carry approval forward only for the same content.
+ * Compare decoded values so JSON key order and legacy text encodings don't undo a review. */
+export function withReviewAfterEdit(previous: TestCaseSeed, edited: TestCaseSeed): TestCaseSeed {
+  if (edited.review !== "ready") return edited;
+  const unchanged =
+    isDeepStrictEqual(decodeJsonValue(previous.input), decodeJsonValue(edited.input)) &&
+    isDeepStrictEqual(decodeJsonValue(previous.expected), decodeJsonValue(edited.expected)) &&
+    isDeepStrictEqual(previous.metadata, edited.metadata);
+  return unchanged ? edited : { ...edited, review: "needs_review" };
+}
+
 function toSeed(c: TestCase): TestCaseSeed {
   return {
     testCaseId: c.testCaseId,
@@ -84,7 +96,8 @@ export function contentSignature(seeds: TestCaseSeed[]): string {
     .map((s) => ({
       id: s.testCaseId,
       input: signatureField(decodeJsonValue(s.input), s.input),
-      expected: s.expected == null ? null : signatureField(decodeJsonValue(s.expected), s.expected),
+      // SQL NULL and JSON null both pull as a native null. A literal "null" string stays distinct.
+      expected: signatureField(decodeJsonValue(s.expected), s.expected),
       metadata: signatureField(s.metadata ?? null, null),
     }))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

@@ -4,10 +4,11 @@ import math
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from db.clickhouse import get_clickhouse_client
 from db.clickhouse.query_settings import READ_QUERY_SETTINGS
-from rest.services.filters.translate import Predicate, build_conditions
+from rest.services.filters.translate import MAX_VALUE_LENGTH, Predicate, build_conditions
 from rest.sql_utils import escape_ilike, to_utc_naive
 from shared.enums import EVALUATION_SPAN_KINDS
 from shared.span_attributes import (
@@ -103,7 +104,10 @@ def _padded_window(time_column: str, start_param: str | None, end_param: str | N
 
 
 def _evaluation_trace_ids(
-    start_param: str | None, end_param: str | None, *, target_trace: bool = False
+    start_param: str | None,
+    end_param: str | None,
+    *,
+    target_param: Literal["trace_id", "trace_ids"] | None = None,
 ) -> str:
     """Sub-select of every offline-evaluation ``trace_id`` in a project, around a window.
 
@@ -120,7 +124,7 @@ def _evaluation_trace_ids(
     trace row with ``is_evaluation = 0`` and a newer ``ch_update_time``. Membership hides
     the trace whatever order the writes arrived in.
 
-    Built from BOTH tables when there is a window start or a specific trace ID, like the SQL
+    Built from BOTH tables when there is a window start or specific trace IDs, like the SQL
     gateway's ``VIEW_EVALUATION_EXCLUSION`` (see ``rest.services.sql.schema`` for the full
     argument). A ``traces``-only set loses a trace two ordinary ways: a background merge
     keeps only the newer, unflagged ``traces`` row of a same-day pair and physically
@@ -160,24 +164,29 @@ def _evaluation_trace_ids(
     Args:
         start_param (str | None): Name of the window-start parameter, or ``None``.
         end_param (str | None): Name of the window-end parameter, or ``None``.
-        target_trace (bool): Restrict both tables to the bound ``trace_id``.
-            This also makes the span check possible without a time window.
+        target_param: Restrict both tables to one ID or a bounded batch. The spans
+            sort key starts with (project_id, trace_id), so either lookup can
+            check span markers without a time window.
 
     Returns:
         str: A parenthesised ``SELECT trace_id ...`` sub-select, with the ``spans`` half
-        joined by ``UNION DISTINCT`` when ``start_param`` is given or ``target_trace`` is true.
+        joined by ``UNION DISTINCT`` when ``start_param`` or ``target_param`` is given.
     """
     kinds = ", ".join(f"'{kind}'" for kind in sorted(EVALUATION_SPAN_KINDS))
     # Table names spelled out, never templated: test_source_consumers finds a scan by its
     # literal table name and judges it under the innermost `def` above it, so a templated
     # or nested-helper scan would slip past that audit.
-    target = " AND trace_id = {trace_id:String}" if target_trace else ""
+    target = {
+        None: "",
+        "trace_id": " AND trace_id = {trace_id:String}",
+        "trace_ids": " AND trace_id IN {trace_ids:Array(String)}",
+    }[target_param]
     sub_selects = [
         "SELECT trace_id FROM traces WHERE project_id = {project_id:String} AND is_evaluation = 1"
         + target
         + _padded_window("trace_start_time", start_param, end_param)
     ]
-    if start_param is not None or target_trace:
+    if start_param is not None or target_param is not None:
         sub_selects.append(
             "SELECT trace_id FROM spans WHERE project_id = {project_id:String}"
             f" AND span_kind IN ({kinds})"
@@ -198,14 +207,17 @@ def _evaluation_exclusion(params: dict) -> str:
     Args:
         params (dict): Query parameters for this statement. Must already contain
             ``project_id``; ``start_after`` / ``end_before`` bound the sub-select when the
-            caller set them, and only ``start_after`` admits its ``spans`` half.
+            caller set them. A start or a bound ``trace_ids`` batch admits its spans half.
 
     Returns:
         str: A condition for the ``traces AS t`` where-clause.
     """
     start = "start_after" if "start_after" in params else None
     end = "end_before" if "end_before" in params else None
-    return f"t.trace_id NOT IN {_evaluation_trace_ids(start, end)}"
+    excluded = _evaluation_trace_ids(
+        start, end, target_param="trace_ids" if "trace_ids" in params else None
+    )
+    return f"t.trace_id NOT IN {excluded}"
 
 
 def windowed_evaluation_exclusion(start_param: str, end_param: str) -> str:
@@ -226,9 +238,17 @@ def windowed_evaluation_exclusion(start_param: str, end_param: str) -> str:
     return f"trace_id NOT IN {_evaluation_trace_ids(start_param, end_param)}"
 
 
-def _floor_minute(dt: datetime | None) -> datetime | None:
-    """Truncate a datetime to the whole minute (for the distinct-values cache key)."""
-    return dt.replace(second=0, microsecond=0) if dt is not None else None
+def discovery_cache_window(
+    start: datetime, end: datetime | None
+) -> tuple[datetime, datetime | None]:
+    """Absorb render jitter without merging disjoint windows in the same minute."""
+    # Two windows at least a minute long with starts in the same minute overlap.
+    # For shorter scans, rounding both ends could cache an entirely unrelated answer.
+    if end is not None and end - start < timedelta(minutes=1):
+        return start, end
+    return start.replace(second=0, microsecond=0), (
+        end.replace(second=0, microsecond=0) if end is not None else None
+    )
 
 
 def default_lookback_start(normalized_end: datetime | None) -> datetime:
@@ -325,7 +345,7 @@ class TraceReaderService:
         # the image route and the live view read it from worker threads.
         self._trace_start_cache: dict[tuple[str, str, bool], tuple[float, datetime]] = {}
         self._trace_start_lock = threading.Lock()
-        # Distinct-value dropdown cache: (table, project, column, floor(start), floor(end))
+        # Distinct-value dropdown cache: (table, project, column, window start, window end)
         # -> (expiry, rows). Short TTL; bounded to DISTINCT_VALUES_CACHE_MAX entries.
         self._distinct_cache: dict[tuple, tuple[float, list[dict]]] = {}
 
@@ -437,16 +457,11 @@ class TraceReaderService:
         # always sends a window; this bounds a direct API caller that omits one.
         if normalized_start is None:
             normalized_start = default_lookback_start(normalized_end)
-        # Quantize the cache key to whole minutes so per-render jitter in the window
-        # bounds (the UI recomputes "now - duration" every render) can't trivially
-        # bypass the cache and force a fresh full-project GROUP BY on every open. The
-        # 30s TTL already accepts this much staleness in the returned option list.
         cache_key = (
             table,
             project_id,
             column,
-            _floor_minute(normalized_start),
-            _floor_minute(normalized_end),
+            *discovery_cache_window(normalized_start, normalized_end),
         )
         now = time.time()
         cached = self._distinct_cache.get(cache_key)
@@ -477,6 +492,9 @@ class TraceReaderService:
         # counting, so a since-updated row can't inflate a value's count or surface a stale
         # value. The column non-empty filter runs on the deduped (latest) value in the
         # outer query.
+        # Only span options feed the public trace filter. Trace dimensions
+        # belong to widgets, which allow longer strings.
+        length_guard = f"AND lengthUTF8(value) <= {MAX_VALUE_LENGTH}" if table == "spans" else ""
         query = f"""
             SELECT value, count() AS n
             FROM (
@@ -486,7 +504,7 @@ class TraceReaderService:
                 ORDER BY ch_update_time DESC
                 LIMIT 1 BY {dedup_keys}
             )
-            WHERE value IS NOT NULL AND value != ''
+            WHERE value IS NOT NULL AND value != '' {length_guard}
             GROUP BY value
             ORDER BY n DESC
             LIMIT {DISTINCT_VALUES_LIMIT}
@@ -657,7 +675,7 @@ class TraceReaderService:
             SELECT trace_start_time FROM traces
             WHERE project_id = {{project_id:String}} AND trace_id = {{trace_id:String}}
               AND {customer_traffic_only()}
-              AND trace_id NOT IN {_evaluation_trace_ids(None, None, target_trace=True)}
+              AND trace_id NOT IN {_evaluation_trace_ids(None, None, target_param="trace_id")}
               {span_match}
             ORDER BY ch_update_time DESC
             LIMIT 1
@@ -724,7 +742,7 @@ class TraceReaderService:
         # would be an unbounded full-project span scan in both the page and count queries.
         # Default a lookback window so those sub-queries prune monthly partitions, and bound
         # the trace query to the same window so the page, count, and span scans stay consistent.
-        # A trace_ids lookup without filters scans no spans, so no window applies to it and
+        # An ID-only lookup bounds the evaluation check by ID, so no window applies and
         # old named traces are still found; with filters the window applies as usual.
         if filters and start_after is None:
             params["start_after"] = default_lookback_start(normalized_end)

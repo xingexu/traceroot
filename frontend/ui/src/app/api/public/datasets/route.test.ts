@@ -8,7 +8,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const prismaMock = vi.hoisted(() => ({
-  dataset: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+  dataset: {
+    findMany: vi.fn(),
+    findUnique: vi.fn(),
+    findFirst: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+  },
 }));
 const apiAuth = vi.hoisted(() => ({ requireEvalApiKeyProject: vi.fn() }));
 const prismaErr = vi.hoisted(() => ({ isPrismaKnownError: vi.fn(() => false) }));
@@ -43,7 +49,7 @@ const createArg = () => prismaMock.dataset.create.mock.calls[0][0];
 const updateArg = () => prismaMock.dataset.update.mock.calls[0][0];
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   apiAuth.requireEvalApiKeyProject.mockResolvedValue({ projectId: "p1" });
   prismaErr.isPrismaKnownError.mockReturnValue(false);
 });
@@ -81,6 +87,15 @@ describe("GET (list)", () => {
 
 describe("POST (upsert)", () => {
   const upsert = { dataset_id: "ds_abc", name: "Billing", key: "billing" };
+
+  it.each(["dataset_id", "name", "key"])(
+    "rejects an unpaired surrogate in %s before upsert",
+    async (field) => {
+      const res = await POST(jsonReq({ ...upsert, [field]: "qa\ud800" }));
+      expect(res.status).toBe(400);
+      expect(prismaMock.dataset.findUnique).not.toHaveBeenCalled();
+    },
+  );
 
   it("creates a new dataset, persisting and echoing the key", async () => {
     prismaMock.dataset.findUnique.mockResolvedValue(null);
@@ -165,6 +180,36 @@ describe("POST (upsert)", () => {
     expect(res.status).toBe(200);
     expect(prismaMock.dataset.update).not.toHaveBeenCalled();
     expect((await body(res)).key).toBeNull();
+  });
+
+  it("backfills the key when an older SDK won the initial create race", async () => {
+    const row = { name: "Billing", description: null, currentVersionId: null, key: null };
+    prismaMock.dataset.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(row);
+    prismaMock.dataset.create.mockRejectedValueOnce(new Error("unique"));
+    prismaErr.isPrismaKnownError.mockReturnValueOnce(true);
+    prismaMock.dataset.update.mockResolvedValueOnce({ ...row, key: "billing" });
+
+    const res = await POST(jsonReq(upsert));
+    expect(res.status).toBe(200);
+    expect((await body(res)).key).toBe("billing");
+    expect(updateArg().data).toEqual({ key: "billing" });
+  });
+
+  it("returns the winning key when another caller backfills it after the read", async () => {
+    const row = { name: "Billing", description: null, currentVersionId: null, key: null };
+    prismaMock.dataset.findUnique
+      .mockResolvedValueOnce(row)
+      .mockResolvedValueOnce({ ...row, key: "original" });
+    prismaMock.dataset.update.mockRejectedValueOnce({ code: "P2025" });
+    prismaErr.isPrismaKnownError.mockReturnValueOnce(true);
+
+    const res = await POST(jsonReq(upsert));
+    expect(res.status).toBe(200);
+    expect((await body(res)).key).toBe("original");
+    expect(updateArg().where).toEqual({
+      projectId_clientDatasetId: { projectId: "p1", clientDatasetId: "ds_abc" },
+      key: null,
+    });
   });
 
   it("answers a raced first-time create as the idempotent 200", async () => {

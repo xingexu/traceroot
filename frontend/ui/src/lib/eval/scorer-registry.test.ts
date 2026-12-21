@@ -241,6 +241,34 @@ describe("aggregateScorers", () => {
 });
 
 describe("aggregateScorers — definition folding", () => {
+  it("shows the SDK definition on each metric the scorer emits", () => {
+    const judge = {
+      name: "grade",
+      key: "rubric",
+      version: "v1",
+      scorer_type: "llm_judge",
+      model: "judge-model",
+      emitted_metrics: [{ name: "quality", threshold: 0.8 }, { name: "relevance" }],
+    };
+    const manifests = [{ scorers: [judge] }];
+    const rows = aggregateScorers(
+      [score({ scorerName: "quality", scorerVersion: "v1", numericValue: 0.9 })],
+      manifests,
+    );
+    const definition = { key: "rubric", model: "judge-model", distinctDefinitions: 1 };
+    expect(rows).toMatchObject([
+      { ...definition, name: "quality", threshold: 0.8, scoreCount: 1 },
+      { ...definition, name: "relevance", threshold: null, scoreCount: 0 },
+    ]);
+
+    // A failed attempt can still report the definition name before it emits a metric.
+    const failures = aggregateScorers(
+      [score({ scorerName: "grade", scorerVersion: "v1", error: "timeout" })],
+      manifests,
+    );
+    expect(failures.find((r) => r.name === "grade")).toMatchObject(definition);
+  });
+
   it("uses the latest run's definition, not the first (definition is part of identity)", () => {
     const rows = aggregateScorers(
       [score({ scorerName: "judge", scorerVersion: "unversioned", numericValue: 1 })],

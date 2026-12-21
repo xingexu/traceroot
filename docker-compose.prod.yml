@@ -65,7 +65,9 @@ services:
       preflight:
         condition: service_completed_successfully
     environment:
-      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-default}
+      # The server image creates CLICKHOUSE_DB. Use the migration database
+      # unless the operator explicitly overrides the image setting.
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-${CLICKHOUSE_DATABASE:-default}}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clickhouse}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?required, generate with openssl rand -hex 32}
       # Read by sql_gateway_bootstrap_user.xml via from_env, so the password for the
@@ -424,6 +426,12 @@ services:
       # billing on, and a silent fall back to the privileged client without it.
       CLICKHOUSE_RO_USER: ${CLICKHOUSE_RO_USER:-sql_gateway_ro}
       CLICKHOUSE_RO_PASSWORD: ${CLICKHOUSE_RO_PASSWORD:-}
+      # The self-hosted SQL fallback applies these per query. The read-only
+      # account has its own fixed ClickHouse settings profile.
+      CLICKHOUSE_SQL_MAX_EXECUTION_TIME: ${CLICKHOUSE_SQL_MAX_EXECUTION_TIME:-30}
+      CLICKHOUSE_SQL_MAX_RESULT_ROWS: ${CLICKHOUSE_SQL_MAX_RESULT_ROWS:-100000}
+      CLICKHOUSE_SQL_MAX_RESULT_BYTES: ${CLICKHOUSE_SQL_MAX_RESULT_BYTES:-536870912}
+      CLICKHOUSE_SQL_MAX_MEMORY_USAGE: ${CLICKHOUSE_SQL_MAX_MEMORY_USAGE:-4294967296}
       REDIS_URL: redis://redis:6379/0
       REDIS_RESULT_URL: redis://redis:6379/1
       S3_ENDPOINT_URL: http://minio:9000
@@ -537,7 +545,7 @@ services:
       STRIPE_PRICE_ID_RCA_USAGE: ${STRIPE_PRICE_ID_RCA_USAGE:-}
       STRIPE_PRICE_ID_DETECTOR_USAGE: ${STRIPE_PRICE_ID_DETECTOR_USAGE:-}
       # --- Worker config ---
-      USAGE_METERING_CRON: ${USAGE_METERING_CRON:-"5 * * * *"}
+      USAGE_METERING_CRON: ${USAGE_METERING_CRON:-5 * * * *}
       # Freezes hourly usage and compares it with metering, in shadow. Off unless "true".
       USAGE_LEDGER_ENABLED: ${USAGE_LEDGER_ENABLED:-false}
     depends_on:
@@ -602,6 +610,8 @@ services:
       # The Loop tick and run worker share this worker. Off unless "true"
       # (LOOPS_ENABLED on the web service only shows the UI).
       LOOP_SCHEDULER_ENABLED: ${LOOP_SCHEDULER_ENABLED:-false}
+      # Starting a Loop checks the workspace's Free plan cap when billing is on.
+      ENABLE_BILLING: ${ENABLE_BILLING:-true}
       LOOP_TICK_CRON: ${LOOP_TICK_CRON:-*/5 * * * *}
       LOOP_RUN_TIMEOUT_MS: ${LOOP_RUN_TIMEOUT_MS:-1200000}
       LOOP_RUN_CONCURRENCY: ${LOOP_RUN_CONCURRENCY:-2}

@@ -51,12 +51,16 @@ The response holds `accessToken`, valid for 10 minutes. Mint a new one when it e
 
 | Routes | API key | Session token or CLI access token |
 | --- | --- | --- |
-| Reads: traces, sessions, detectors and findings, dashboards, widgets (including `POST /widgets/query`), alerts, SQL (including `POST /sql`), datasets, evaluations and evaluation runs | Yes | Yes, with `project_id` |
-| Trace ingest (`POST /traces`) and evaluation-run writes (`POST /evaluation-runs`, `.../results`, `.../complete`) | Yes (Ingest or Admin) | No |
+| Reads: traces, sessions, detectors and findings, dashboards, widgets (including `POST /widgets/query`), alerts, SQL (including `POST /sql`), datasets, evaluations and evaluation runs, labels, signals, Loops, Loop runs and Loop memory | Yes | Yes, with `project_id` |
+| Trace ingest (`POST /traces`), production labels (`POST /labels`) and evaluation-run writes (`POST /evaluation-runs`, `.../results`, `.../complete`) | Yes (Ingest or Admin) | No |
 | Dataset authoring (`POST /datasets`, `PATCH /datasets/{dataset_id}`, `POST /datasets/{dataset_id}/versions`), used by the SDKs and not listed in this reference | Yes (Ingest or Admin) | No |
 | `GET /whoami` | Yes | No |
+| Trace deletion and its status (`POST /trace-deletions`, `GET /trace-deletions/{deletion_id}`) | Admin only | No |
+| List, create or revoke keys through `/api-keys` | Admin only | No |
+| Create or revoke keys through `/projects/{project_id}/api-keys` | No (`403`) | Yes |
 | Account reads: `GET /projects`, `GET /workspaces` | No (`403`) | Yes |
 | Creating, editing and deleting projects, workspaces, alerts, dashboards, detectors and widgets, and pausing or resuming alerts | No (`403`) | Yes |
+| Creating, editing, pausing, resuming, deleting or running a Loop, and changing a signal's status | No (`403`) | Yes, with `project_id` in the body or in the query on delete |
 
 ### Reads with a user credential need `project_id`
 
@@ -69,15 +73,15 @@ curl "https://app.traceroot.ai/api/v1/public/traces?project_id=$PROJECT_ID&limit
 
 Without it, the request fails with `400` and `project_id query parameter is required for user credentials`. Call `GET /projects` to list the project IDs you can use.
 
-### Writes need a user login
+### Account and configuration writes
 
-Creating, editing and deleting resources acts on your account, so these routes reject API keys with `403` and `this operation requires a user login; API keys are project-scoped`. Send a session token or access token instead.
+Use a session token or access token for the user-only routes in the table. Even an Admin key gets `403` and `this operation requires a user login; API keys are project-scoped` on those routes.
 
 For detector, dashboard, widget and alert writes, send `project_id` in the create or edit body, or in the query on delete. Project updates and deletes take the project from the `{project_id}` path parameter. A write made with an access token is also refused with `401` once you run `traceroot logout`, even before the token expires.
 
 ### Ingest is API-key only
 
-The SDKs send traces and evaluation results with a project API key. These routes do not accept a user credential.
+The SDKs send traces, labels, datasets and evaluation results with an Ingest or Admin key. To check a key's access, look at `key_scope` in the response from `GET /whoami`.
 
 ## Errors
 

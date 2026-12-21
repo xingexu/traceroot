@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createHash } from "crypto";
 import { stableDatasetId } from "./dataset-id";
+import { LoneSurrogateError } from "./canonical";
 
 /**
  * The formula is a cross-repo contract: the SDKs derive the same `ds_…` from the
@@ -19,6 +20,12 @@ describe("stableDatasetId", () => {
   it("hashes the key verbatim — case-sensitive, no trimming", () => {
     expect(stableDatasetId("Billing")).not.toBe(stableDatasetId("billing"));
     expect(stableDatasetId(" billing ")).not.toBe(stableDatasetId("billing"));
+  });
+
+  it("rejects incomplete surrogate pairs but permits a real replacement character and paired text", () => {
+    expect(() => stableDatasetId("qa\ud800")).toThrow(LoneSurrogateError);
+    expect(() => stableDatasetId("qa\udc00")).toThrow(LoneSurrogateError);
+    expect(stableDatasetId("qa\ufffd")).not.toBe(stableDatasetId("qa\ud800\udc00"));
   });
 
   it("is deterministic for the same key", () => {

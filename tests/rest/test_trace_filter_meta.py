@@ -150,6 +150,7 @@ class TestFilterValues:
         kw = mock_discovery.get_distinct_span_values.call_args.kwargs
         assert kw["project_id"] == "p1"
         assert kw["column"] == "model_name"
+        assert kw["for_trace_filter"] is True
 
     def test_start_after_is_threaded_to_the_service(self, client, mock_discovery):
         mock_discovery.get_distinct_span_values.return_value = []
@@ -181,6 +182,33 @@ class TestFilterValues:
         resp = client.get("/api/v1/projects/p1/traces/filter-values/cost")
         assert resp.status_code == 400
         mock_discovery.get_distinct_span_values.assert_not_called()
+
+
+@pytest.mark.parametrize("public", [True, False])
+def test_disjoint_short_windows_do_not_share_filter_options(monkeypatch, public):
+    from rest.services import trace_discovery, trace_reader
+
+    client = MagicMock()
+    client.query.side_effect = [
+        MagicMock(result_rows=[("early", 1)]),
+        MagicMock(result_rows=[("late", 1)]),
+    ]
+    module = trace_reader if public else trace_discovery
+    monkeypatch.setattr(module, "get_clickhouse_client", lambda: client)
+    service = (
+        trace_reader.TraceReaderService() if public else trace_discovery.TraceDiscoveryService()
+    )
+
+    def options(second):
+        start = datetime(2026, 1, 1, 0, 0, second)
+        return service.get_distinct_span_values(
+            "p", "model_name", start, start + timedelta(seconds=9)
+        )
+
+    assert options(1) == [{"value": "early", "count": 1}]
+    assert options(31) == [{"value": "late", "count": 1}]
+    assert options(1) == [{"value": "early", "count": 1}]
+    assert client.query.call_count == 2
 
 
 class TestGetDistinctSpanValues:

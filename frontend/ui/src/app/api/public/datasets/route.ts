@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma, type Prisma, PublicUpsertDatasetRequestSchema } from "@traceroot/core";
 import { requireEvalApiKeyProject } from "@/lib/eval/auth";
+import { LoneSurrogateError, rejectLoneSurrogate } from "@/lib/eval/canonical";
 import { listDatasetsPage } from "@/lib/eval/dataset-read";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 import { evalReadResponse } from "@/lib/eval/read-result";
@@ -48,6 +49,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
   }
   const c = parsed.data;
+  try {
+    rejectLoneSurrogate(c.dataset_id);
+    rejectLoneSurrogate(c.name);
+    if (c.key !== undefined) rejectLoneSurrogate(c.key);
+  } catch (err) {
+    if (err instanceof LoneSurrogateError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
+    throw err;
+  }
 
   const idWhere = { projectId, clientDatasetId: c.dataset_id };
   const select = {
@@ -78,45 +89,51 @@ export async function POST(request: Request) {
       { status },
     );
 
-  const existing = await prisma.dataset.findUnique({
-    where: { projectId_clientDatasetId: idWhere },
-    select,
-  });
-  if (existing) {
-    // Backfill the key for a dataset first created before the key rode the wire
-    // (or by an SDK that omitted it): adopt the caller's key when we hold none.
-    if (existing.key == null && c.key != null) {
-      const patched = await prisma.dataset.update({
-        where: { projectId_clientDatasetId: idWhere },
-        data: { key: c.key },
+  const where = { projectId_clientDatasetId: idWhere };
+  let existing = await prisma.dataset.findUnique({ where, select });
+  if (!existing) {
+    // A pulled legacy UI dataset uses its row id as dataset_id. A new row
+    // with that client id would shadow the original on the next publish.
+    const legacy = await prisma.dataset.findFirst({
+      where: { id: c.dataset_id, projectId, clientDatasetId: null },
+      select,
+    });
+    if (legacy) return respond(legacy, 200);
+
+    try {
+      const created = await prisma.dataset.create({
+        data: {
+          ...idWhere,
+          name: c.name,
+          description: c.description ?? null,
+          key: c.key ?? null,
+          metadata: (c.metadata ?? undefined) as Prisma.InputJsonValue | undefined,
+        },
         select,
       });
-      return respond(patched, 200);
+      return respond(created, 201);
+    } catch (err) {
+      // A concurrent create may have omitted the key. Apply the same backfill below.
+      if (!isPrismaKnownError(err, "P2002")) throw err;
+      existing = await prisma.dataset.findUnique({ where, select });
+      if (!existing) throw err;
     }
-    return respond(existing, 200);
   }
 
+  if (existing.key != null || c.key == null) return respond(existing, 200);
+
+  // Only the first writer may fill a missing key: this is the pre-image of case ids.
   try {
-    const created = await prisma.dataset.create({
-      data: {
-        ...idWhere,
-        name: c.name,
-        description: c.description ?? null,
-        key: c.key ?? null,
-        metadata: (c.metadata ?? undefined) as Prisma.InputJsonValue | undefined,
-      },
+    const patched = await prisma.dataset.update({
+      where: { ...where, key: null },
+      data: { key: c.key },
       select,
     });
-    return respond(created, 201);
+    return respond(patched, 200);
   } catch (err) {
-    // Two first-time upserts of the same id raced: uq_dataset_project_client_id
-    // rejected the loser. Re-read and answer as the idempotent 200 this promises.
-    if (!isPrismaKnownError(err, "P2002")) throw err;
-    const raced = await prisma.dataset.findUnique({
-      where: { projectId_clientDatasetId: idWhere },
-      select,
-    });
-    if (!raced) throw err;
+    if (!isPrismaKnownError(err, "P2025")) throw err;
+    const raced = await prisma.dataset.findUnique({ where, select });
+    if (!raced) return NextResponse.json({ error: "Dataset not found" }, { status: 404 });
     return respond(raced, 200);
   }
 }

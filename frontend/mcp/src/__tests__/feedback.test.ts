@@ -205,6 +205,20 @@ describe("submit_feedback delivery", () => {
 });
 
 describe("issueLink", () => {
+  it("budgets the serialized body including percent-encoded parentheses", () => {
+    const { url, cut } = issueLink({ ...FEEDBACK, details: "f()".repeat(1_333) }, SENDER);
+    expect(url.split("&body=")[1]!.length).toBeLessThanOrEqual(6_000);
+    expect(cut).toBe(true);
+    expect(new URL(url).searchParams.get("body")).toContain("add the rest before submitting");
+  });
+
+  it("keeps all the feedback when spaces encoded as plus signs fit the link", () => {
+    const details = "a ".repeat(1_999) + "z";
+    const { url, cut } = issueLink({ ...FEEDBACK, details }, SENDER);
+    expect(cut).toBe(false);
+    expect(new URL(url).searchParams.get("body")).toContain(details);
+  });
+
   it("prefills the feedback, never who sent it or their project, with no mentions", () => {
     const link = new URL(
       issueLink({ ...FEEDBACK, summary: "@octocat get_trace hides the span input" }, SENDER).url,

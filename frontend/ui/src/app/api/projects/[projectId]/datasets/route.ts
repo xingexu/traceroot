@@ -7,8 +7,10 @@ import {
   errorResponse,
   successResponse,
 } from "@/lib/auth-helpers";
+import { LoneSurrogateError } from "@/lib/eval/canonical";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 import { stableDatasetId } from "@/lib/eval/dataset-id";
+import { literalSearchFilter } from "@traceroot/core/literal-search";
 
 type RouteParams = { params: Promise<{ projectId: string }> };
 
@@ -25,16 +27,11 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
   const rawPage = parseInt(searchParams.get("page") ?? "0", 10);
   const limit = isNaN(rawLimit) ? 50 : Math.min(Math.max(rawLimit, 1), 200);
   const page = isNaN(rawPage) ? 0 : Math.max(rawPage, 0);
-  const searchQuery = searchParams.get("search_query")?.trim() || null;
+  const query = searchParams.get("search_query")?.trim();
+  const search = query ? literalSearchFilter(query) : null;
 
-  const where = searchQuery
-    ? {
-        projectId,
-        OR: [
-          { name: { contains: searchQuery, mode: "insensitive" as const } },
-          { description: { contains: searchQuery, mode: "insensitive" as const } },
-        ],
-      }
+  const where = search
+    ? { projectId, OR: [{ name: search }, { description: search }] }
     : { projectId };
 
   const [datasets, total] = await prisma.$transaction([
@@ -97,7 +94,13 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
   // rather than erroring — same name means the same dataset. `key` is stored as the
   // stable pre-image; the display `name` may later be renamed without changing identity.
   const key = parsed.data.name;
-  const clientDatasetId = stableDatasetId(key);
+  let clientDatasetId: string;
+  try {
+    clientDatasetId = stableDatasetId(key);
+  } catch (err) {
+    if (err instanceof LoneSurrogateError) return errorResponse(err.message, 400);
+    throw err;
+  }
 
   const existing = await prisma.dataset.findUnique({
     where: { projectId_clientDatasetId: { projectId, clientDatasetId } },

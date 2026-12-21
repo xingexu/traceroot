@@ -23,12 +23,12 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
   // this tab would surface runs from a different dataset that reused the id.
   const results = await prisma.evaluationResult.findMany({
     where: { projectId, testCaseId, run: { datasetId } },
-    orderBy: { createTime: "desc" },
+    // Results can arrive out of order. Match the displayed ranAt and the runs list.
+    orderBy: [{ run: { startedAt: "desc" } }, { runId: "desc" }],
     select: {
       id: true,
       status: true,
       change: true,
-      createTime: true,
       run: {
         select: {
           id: true,

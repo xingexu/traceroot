@@ -1,7 +1,7 @@
 ---
 title: Live Streaming for AI Agent Traces
 sidebarTitle: Live Tracing
-description: "Watch spans stream into the traceroot trace viewer while your AI agent is still running, with no SDK flag. New spans show as pending until they finish."
+description: "Watch completed spans arrive while your AI agent is still running and use pending rows to identify their missing ancestors."
 ---
 
 When you open a trace whose root span hasn't ended yet, traceroot streams new spans into the viewer as they arrive. You don't need a toggle or an SDK flag: live tracing is on by default for every in-flight trace.
@@ -16,8 +16,8 @@ The **Live** switch on the Traces list is separate: it refreshes the list every 
 
 Spans are merged into the existing tree by span ID, so they can arrive in any order:
 
-- Newly started spans appear as **pending** rows (greyed out, no duration yet).
-- When a pending span finishes, its end time fills in and the row renders normally.
+- The SDK exports a span when it ends. For example, if a tool call finishes while its parent agent is still running, the viewer can show the tool call first.
+- When the arriving span includes ancestor IDs and names, the viewer fills in missing ancestors as **pending** rows (greyed out, no duration yet). Each placeholder becomes a normal row when that ancestor's span arrives.
 - The [Timeline View](/tracing/timeline) updates in step — bars extend and new bars appear.
 
 Once the root span completes, the viewer makes a final consistency pass and stops streaming.
@@ -34,7 +34,7 @@ The stream reads only through your session in the web app, with the same project
 
 ## How fast spans appear
 
-A span shows up after your SDK exports it and traceroot ingests it. Both SDKs batch spans and export them every 5 seconds, or sooner once 100 spans are waiting, so expect new spans a few seconds after they start or finish.
+Both SDKs batch finished spans and export them every 5 seconds, or sooner once 100 spans are waiting. A flush sends finished spans only. If your agent runs a single long operation with no completed child spans, the trace may first appear when the operation ends.
 
 For local debugging, export more often:
 
@@ -60,9 +60,9 @@ Keep the defaults in production, where batching keeps export overhead low.
 ## Debug a local run
 
 1. Start your agent locally with `TRACEROOT_API_KEY` set, and a shorter flush interval as above.
-2. Open **Traces**, turn on **Live** so new traces appear without refreshing, and open the run you just started.
-3. Watch spans arrive as pending rows and fill in. Switch to the [Timeline View](/tracing/timeline) to see which step is still running.
-4. If the run hangs, the last pending span is usually the step that is stuck.
+2. Open **Traces**, turn on **Live** and open the run once the first finished span arrives.
+3. Use the [Timeline View](/tracing/timeline) to see which steps finished. A pending row tells you the viewer is still waiting for an ancestor span.
+4. If the run hangs, check application logs for the operation after the last completed step. A stuck leaf span has no finished children to reveal it in the viewer.
 
 From the terminal, the [traceroot CLI](/cli/traces) reads what has been stored so far. It doesn't stream, so run it again to see new spans:
 

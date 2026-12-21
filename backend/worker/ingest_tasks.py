@@ -442,6 +442,7 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
         # 3. Insert into ClickHouse
         if traces or spans:
             ch_client = get_clickhouse_client()
+            eval_trace_ids = {s["trace_id"] for s in spans if s.get("is_evaluation")}
 
             if traces:
                 # Only insert a trace record if this batch contains the root span
@@ -459,12 +460,18 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
                     # question about one. Still O(project), not O(batch): nothing
                     # bounds trace_start_time here.
                     result = ch_client.query(
-                        "SELECT DISTINCT trace_id FROM traces FINAL"
+                        "SELECT DISTINCT trace_id, is_evaluation FROM traces FINAL"
                         " WHERE project_id = {project_id:String}"
                         " AND trace_id IN {ids:Array(String)}",
                         parameters={"ids": ids, "project_id": project_id},
                     )
-                    existing_ids = {row[0] for row in result.result_rows}
+                    # A late batch may contain only LLM children of a TASK
+                    # already processed. Reuse this lookup to refresh their cost.
+                    existing_ids = set()
+                    for trace_id, is_evaluation in result.result_rows:
+                        existing_ids.add(trace_id)
+                        if is_evaluation:
+                            eval_trace_ids.add(trace_id)
                     traces = [
                         t
                         for t in traces
@@ -489,13 +496,8 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
 
                 # Denormalize eval-trace cost onto EvaluationResult (runs-table Cost).
                 #
-                # Gated on the batch actually containing evaluation spans. The batch
-                # already knows the answer in memory (otel_transform set is_evaluation
-                # from the span kind), so gating costs nothing — whereas calling
-                # unconditionally puts a Postgres connect + round trip on the main
-                # product's ingest hot path, per S3 object, per worker, only to learn
-                # "no eval results" for the >99% of batches that carry ordinary traces.
-                eval_trace_ids = {s["trace_id"] for s in spans if s.get("is_evaluation")}
+                # Only traces identified as evaluations in this batch or on the
+                # stored trace need a Postgres lookup.
                 if eval_trace_ids:
                     try:
                         _update_eval_result_costs(project_id, eval_trace_ids, ch_client)

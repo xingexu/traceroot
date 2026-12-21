@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma, Prisma, PublicUpdateDatasetRequestSchema } from "@traceroot/core";
 import { requireEvalApiKeyProject } from "@/lib/eval/auth";
 import { getDatasetDetail } from "@/lib/eval/dataset-read";
+import { isNameCollision } from "@/lib/eval/prisma-errors";
 import { evalReadResponse } from "@/lib/eval/read-result";
 import { resolvePublicDataset } from "@/lib/eval/versions";
 
@@ -40,23 +41,40 @@ export async function PATCH(request: Request, { params }: RouteParams) {
   const existing = await resolvePublicDataset(prisma, projectId, datasetId);
   if (!existing) return NextResponse.json({ error: "Dataset not found" }, { status: 404 });
 
-  const updated = await prisma.dataset.update({
-    where: { id: existing.id },
-    data: {
-      ...(c.name !== undefined ? { name: c.name } : {}),
-      ...(c.description !== undefined ? { description: c.description } : {}),
-      // JsonB: an explicit null clears the column; an object replaces it.
-      ...(c.metadata !== undefined
-        ? { metadata: c.metadata === null ? Prisma.DbNull : (c.metadata as Prisma.InputJsonValue) }
-        : {}),
-    },
-    select: { id: true, name: true, description: true, currentVersionId: true, key: true },
-  });
-  return NextResponse.json({
-    dataset_id: datasetId,
-    name: updated.name,
-    description: updated.description,
-    current_dataset_version_id: updated.currentVersionId,
-    key: updated.key,
-  });
+  // Like the dashboard, pin a legacy UI dataset's case-id key before its name changes.
+  // An SDK-owned row may still receive its real key on a later upsert.
+  const backfillKey =
+    c.name !== undefined && existing.key === null && existing.clientDatasetId === null;
+  try {
+    const updated = await prisma.dataset.update({
+      where: { id: existing.id },
+      data: {
+        ...(c.name !== undefined ? { name: c.name } : {}),
+        ...(backfillKey ? { key: existing.name } : {}),
+        ...(c.description !== undefined ? { description: c.description } : {}),
+        // JsonB: an explicit null clears the column; an object replaces it.
+        ...(c.metadata !== undefined
+          ? {
+              metadata: c.metadata === null ? Prisma.DbNull : (c.metadata as Prisma.InputJsonValue),
+            }
+          : {}),
+      },
+      select: { id: true, name: true, description: true, currentVersionId: true, key: true },
+    });
+    return NextResponse.json({
+      dataset_id: datasetId,
+      name: updated.name,
+      description: updated.description,
+      current_dataset_version_id: updated.currentVersionId,
+      key: updated.key,
+    });
+  } catch (err) {
+    if (c.name !== undefined && isNameCollision(err)) {
+      return NextResponse.json(
+        { error: `A dataset named "${c.name}" already exists in this project.` },
+        { status: 409 },
+      );
+    }
+    throw err;
+  }
 }

@@ -191,14 +191,20 @@ function describeDetail(rawBody: string): string | null {
 
 /** retry-after-ms, then retry-after (seconds or HTTP date), then exponential backoff. */
 export function retryDelayMs(headers: Headers, attempt: number): number {
-  const ms = Number(headers.get("retry-after-ms"));
-  if (headers.get("retry-after-ms") !== null && Number.isFinite(ms) && ms >= 0) return ms;
-  const retryAfter = headers.get("retry-after");
-  if (retryAfter !== null) {
+  const retryAfterMs = headers.get("retry-after-ms")?.trim();
+  if (retryAfterMs) {
+    const ms = Number(retryAfterMs);
+    if (Number.isFinite(ms) && ms >= 0) return ms;
+  }
+  const retryAfter = headers.get("retry-after")?.trim();
+  if (retryAfter) {
     const seconds = Number(retryAfter);
-    if (retryAfter.trim() !== "" && Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
-    const date = Date.parse(retryAfter);
-    if (Number.isFinite(date)) return Math.max(0, date - Date.now());
+    if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+    // Date.parse accepts negative numbers like "-1" as dates in the past.
+    if (Number.isNaN(seconds)) {
+      const date = Date.parse(retryAfter);
+      if (Number.isFinite(date)) return Math.max(0, date - Date.now());
+    }
   }
   return BASE_BACKOFF_MS * 2 ** attempt;
 }

@@ -9,10 +9,12 @@ from datetime import datetime
 
 from db.clickhouse import get_clickhouse_client
 from db.clickhouse.query_settings import READ_QUERY_SETTINGS
+from rest.services.filters.translate import MAX_KEY_LENGTH, MAX_VALUE_LENGTH
 from rest.services.trace_reader import (
     _evaluation_exclusion,
     customer_traffic_only,
     default_lookback_start,
+    discovery_cache_window,
 )
 from rest.sql_utils import to_utc_naive
 
@@ -37,11 +39,6 @@ DISCOVERY_CACHE_MAX = 256
 _METADATA_KEYS_NAMESPACE = "metadata_keys"
 
 
-def _floor_minute(dt: datetime | None) -> datetime | None:
-    """Truncate a datetime to the whole minute (for the discovery cache key)."""
-    return dt.replace(second=0, microsecond=0) if dt is not None else None
-
-
 def _discovery_cache_key(
     namespace: str,
     project_id: str,
@@ -51,7 +48,7 @@ def _discovery_cache_key(
 ) -> tuple:
     """Cache key for one discovery answer.
 
-    Quantized to whole minutes so per-render jitter in the window bounds (the UI
+    Longer windows are quantized to whole minutes so per-render jitter in the window bounds (the UI
     recomputes "now - duration" every render) can't bypass the cache and force a fresh
     full-project GROUP BY on every open.
 
@@ -72,8 +69,7 @@ def _discovery_cache_key(
         namespace,
         project_id,
         subject,
-        _floor_minute(normalized_start),
-        _floor_minute(normalized_end),
+        *discovery_cache_window(normalized_start, normalized_end),
     )
 
 
@@ -187,6 +183,8 @@ class TraceDiscoveryService:
         column: str,
         start_after: datetime | None = None,
         end_before: datetime | None = None,
+        *,
+        for_trace_filter: bool = False,
     ) -> list[dict]:
         """Distinct values of a span column within the active window, by frequency.
 
@@ -205,6 +203,8 @@ class TraceDiscoveryService:
             end_before (datetime | None): Upper bound on ``span_start_time`` (exclusive),
                 symmetric with the trace list's window so the dropdown never offers
                 values from traces newer than the active window's end.
+            for_trace_filter: Restrict suggestions to values accepted by the trace
+                predicate validator. Widget filters allow longer strings.
 
         Returns:
             list[dict]: ``[{"value": str, "count": int}]`` ordered by descending
@@ -214,6 +214,7 @@ class TraceDiscoveryService:
             table="spans",
             time_column="span_start_time",
             dedup_keys="project_id, trace_id, span_id",
+            for_trace_filter=for_trace_filter,
             project_id=project_id,
             column=column,
             start_after=start_after,
@@ -265,6 +266,7 @@ class TraceDiscoveryService:
         column: str,
         start_after: datetime | None,
         end_before: datetime | None,
+        for_trace_filter: bool = False,
     ) -> list[dict]:
         """Shared distinct-values scan: dedup, group, count, cache.
 
@@ -282,13 +284,18 @@ class TraceDiscoveryService:
                 names cannot be bound as query parameters).
             start_after (datetime | None): Lower window bound on ``time_column``.
             end_before (datetime | None): Upper window bound on ``time_column``.
+            for_trace_filter: Apply the trace predicate's character limit.
 
         Returns:
             list[dict]: ``[{"value": str, "count": int}]`` by descending frequency.
         """
         normalized_start, normalized_end = _resolve_scan_window(start_after, end_before)
         cache_key = _discovery_cache_key(
-            table, project_id, column, normalized_start, normalized_end
+            "trace_filter" if for_trace_filter else table,
+            project_id,
+            column,
+            normalized_start,
+            normalized_end,
         )
         cached = self._cache_get(cache_key)
         if cached is not None:
@@ -306,6 +313,8 @@ class TraceDiscoveryService:
         # Dedup ReplacingMergeTree rows to the latest version per logical row BEFORE
         # counting, so a since-updated row can't inflate a value's count or surface a stale
         # value.
+        # Apply the limit before ranking so unusable options can't displace valid ones.
+        length_guard = f"AND lengthUTF8(value) <= {MAX_VALUE_LENGTH}" if for_trace_filter else ""
         query = f"""
             SELECT value, count() AS n
             FROM (
@@ -315,7 +324,7 @@ class TraceDiscoveryService:
                 ORDER BY ch_update_time DESC
                 LIMIT 1 BY {dedup_keys}
             )
-            WHERE value IS NOT NULL AND value != ''
+            WHERE value IS NOT NULL AND value != '' {length_guard}
             GROUP BY value
             ORDER BY n DESC
             LIMIT {DISCOVERY_LIMIT}
@@ -410,7 +419,7 @@ class TraceDiscoveryService:
                     LIMIT 1 BY project_id, trace_id
                 )
             )
-            WHERE value != ''
+            WHERE value != '' AND lengthUTF8(value) <= {MAX_KEY_LENGTH}
             GROUP BY value
             ORDER BY n DESC
             LIMIT {DISCOVERY_LIMIT}

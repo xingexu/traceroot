@@ -28,7 +28,7 @@ export async function POST(request: Request, { params }: RouteParams) {
 
   const run = await prisma.evaluationRun.findFirst({
     where: { id: runId, projectId },
-    select: { id: true, status: true, scorers: true },
+    select: { status: true },
   });
   if (!run) return NextResponse.json({ error: "Evaluation run not found" }, { status: 404 });
 
@@ -43,16 +43,6 @@ export async function POST(request: Request, { params }: RouteParams) {
     return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
   }
   const c = parsed.data;
-
-  // Fold in any scorer manifest the SDK resolved during the run (which metrics each
-  // definition actually emitted is only known once the run has run) so the stored
-  // manifest carries each emitted metric's policy for read-back. Additive + idempotent —
-  // a replay carrying the same manifest merges to an equal value and writes nothing.
-  const mergedScorers = mergeScorerManifests(run.scorers, c.scorers ?? null);
-  // Canonical (key-order-independent) compare: the stored manifest reads back with jsonb's own
-  // key ordering, so a raw JSON.stringify would report "changed" on every idempotent replay.
-  const scorersChanged =
-    c.scorers != null && !scorerManifestsEqual(mergedScorers, run.scorers ?? null);
 
   const terminal = c.status !== "running";
   // A finished run stays finished. Accepting "running" here would leave status
@@ -70,19 +60,35 @@ export async function POST(request: Request, { params }: RouteParams) {
   // that finishes it, so a count that fails below leaves these rather than zeros.
   const data = {
     status: c.status,
-    ...(scorersChanged ? { scorers: mergedScorers as unknown as Prisma.InputJsonValue } : {}),
+    ...(terminal ? { completedAt: new Date() } : {}),
     ...(c.case_count != null ? { caseCount: c.case_count } : {}),
     ...(c.scored_count != null ? { scoredCount: c.scored_count } : {}),
     ...(c.task_error_count != null ? { taskErrorCount: c.task_error_count } : {}),
     ...(c.scorer_error_count != null ? { scorerErrorCount: c.scorer_error_count } : {}),
   };
 
+  const where = { id: runId, projectId, status: "running" };
+  const { count } =
+    c.scorers == null
+      ? await prisma.evaluationRun.updateMany({ where, data })
+      : await prisma.$transaction(async (tx) => {
+          // Another heartbeat can resolve different scorers after the initial read.
+          // Merge against the current manifest and hold the lock through the write.
+          const [current] = await tx.$queryRaw<{ scorers: Prisma.JsonValue }[]>`
+            SELECT scorers FROM evaluation_runs
+            WHERE id = ${runId} AND project_id = ${projectId} AND status = 'running'
+            FOR UPDATE`;
+          if (!current) return { count: 0 };
+          const merged = mergeScorerManifests(current.scorers, c.scorers);
+          return tx.evaluationRun.updateMany({
+            where,
+            data: scorerManifestsEqual(merged, current.scorers)
+              ? data
+              : { ...data, scorers: merged as Prisma.InputJsonValue },
+          });
+        });
+
   if (!terminal) {
-    // A completion that finished the run since the read above keeps its status and counts.
-    const { count } = await prisma.evaluationRun.updateMany({
-      where: { id: runId, status: "running" },
-      data,
-    });
     if (count === 0) return refuseReopen("finished");
     return NextResponse.json({ evaluation_run_id: runId, status: c.status });
   }
@@ -91,10 +97,6 @@ export async function POST(request: Request, { params }: RouteParams) {
   // the one that finished it: it writes nothing, so that completion's status, case count,
   // timestamp and counts stay, and it still counts again below. A retried or re-uploaded run
   // can't rewrite how the run ended, or move its finish time and with it its duration.
-  const { count } = await prisma.evaluationRun.updateMany({
-    where: { id: runId, status: "running" },
-    data: { ...data, completedAt: new Date() },
-  });
   const stored =
     count > 0
       ? { status: c.status }

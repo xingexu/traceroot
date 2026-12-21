@@ -209,9 +209,11 @@ function hashDefinition(def: ScorerDefinition): string {
 function definitionByKey(runManifests: Array<{ scorers: unknown }>): {
   map: Map<string, ScorerDefinition>;
   hashesByKey: Map<string, Set<string>>;
+  semanticKeyByRow: Map<string, string>;
 } {
   const map = new Map<string, ScorerDefinition>();
   const hashesByKey = new Map<string, Set<string>>();
+  const semanticKeyByRow = new Map<string, string>();
   for (const run of runManifests) {
     if (!Array.isArray(run.scorers)) continue;
     for (const raw of run.scorers) {
@@ -271,19 +273,26 @@ function definitionByKey(runManifests: Array<{ scorers: unknown }>): {
         def.sourceCode = o.source;
         any = true;
       }
-      if (any) {
-        const key = scorerVersionKey(o.name, version);
+      // Scores use the emitted metric's name. Keep the definition name too:
+      // a scorer that fails before emitting can report its error under that name.
+      // Only the manifest's metrics seed new catalog rows below.
+      const names = new Set([o.name, ...parseScorers([o]).map((metric) => metric.name)]);
+      const hash = any ? hashDefinition(def) : null;
+      for (const name of names) {
+        const key = scorerVersionKey(name, version);
+        semanticKeyByRow.set(key, typeof o.key === "string" && o.key ? o.key : name);
+        if (hash === null) continue;
         map.set(key, def);
         let hashes = hashesByKey.get(key);
         if (!hashes) {
           hashes = new Set();
           hashesByKey.set(key, hashes);
         }
-        hashes.add(hashDefinition(def));
+        hashes.add(hash);
       }
     }
   }
-  return { map, hashesByKey };
+  return { map, hashesByKey, semanticKeyByRow };
 }
 
 /** Every (name, version) pair any run manifest referenced, regardless of whether it
@@ -311,24 +320,7 @@ export function aggregateScorers(
   runManifests: Array<{ scorers: unknown }>,
 ): ScorerRow[] {
   const declared = declaredByKey(runManifests);
-  const { map: definitions, hashesByKey } = definitionByKey(runManifests);
-  // The manifest's stable semantic key per (name, version), defaulting to the name when the
-  // SDK omitted it. Exposed on every row so the UI can group cross-language implementations
-  // (same key) without the platform merging away their distinct name/language provenance.
-  const semanticKeyByRow = new Map<string, string>();
-  for (const run of runManifests) {
-    if (!Array.isArray(run.scorers)) continue;
-    for (const raw of run.scorers) {
-      if (!raw || typeof raw !== "object") continue;
-      const o = raw as Record<string, unknown>;
-      if (typeof o.name !== "string") continue;
-      const version = typeof o.version === "string" ? o.version : "";
-      semanticKeyByRow.set(
-        scorerVersionKey(o.name, version),
-        typeof o.key === "string" && o.key ? o.key : o.name,
-      );
-    }
-  }
+  const { map: definitions, hashesByKey, semanticKeyByRow } = definitionByKey(runManifests);
   const byKey = new Map<string, Agg>();
 
   for (const s of scores) {
@@ -361,7 +353,8 @@ export function aggregateScorers(
       a.seenString = true;
       a.categories.set(s.stringValue, (a.categories.get(s.stringValue) ?? 0) + 1);
     }
-    if (s.passed !== null) {
+    // An errored attempt produced no verdict, even if the reporter sent a pass flag.
+    if (s.error === null && s.passed !== null) {
       a.passedTotal += 1;
       if (s.passed) a.passedTrue += 1;
     }

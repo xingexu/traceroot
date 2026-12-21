@@ -22,42 +22,16 @@ if [[ $# -lt 1 || $# -gt 2 ]]; then
     exit 1
 fi
 
-# Validate version format and compute previous tag for notes
+# Validate version format and compute the target tag
 if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
     echo "Version should be 'vX.Y' or 'vX.Y.Z' but got $VERSION"
     false
 fi
 
-IS_PATCH=0
 if [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    IS_PATCH=1
-    MAJOR_MINOR=$(echo "${VERSION}" | awk -F. '{print $1 "." $2}')
-    PATCH_NUM=$(echo "${VERSION}" | awk -F. '{print $3}')
-    PREV_VERSION=$(echo ${VERSION} | awk -F. -v OFS=. '{$NF -= 1 ; print}')
-    if [[ -n "$PREV_VERSION" ]]; then
-        NOTES_ARG="--notes-start-tag ${PREV_VERSION}"
-    else
-        NOTES_ARG=""
-    fi
+    TAG=$VERSION
 else
-    MAJOR_MINOR="$VERSION"
-    # If version is vX.0 for a new X, then we need to find the highest v(X-1).Y:
-    if [[ "$VERSION" =~ ^v[0-9]+\.0$ ]]; then
-        PREV_PREFIX=$(echo ${VERSION} | awk -F. '{print "v" substr($1, 2) - 1}')
-        PREV_VERSION=$(git tag -l | grep -E $PREV_PREFIX | grep -E "^v[0-9]+\.[0-9]+\.[0-9]+$" | sort -V | tail -n 1)
-    else
-        PREV_VERSION=$(echo ${VERSION} | awk -F. -v OFS=. '{$NF -= 1 ; print}').0
-    fi
-    if [[ -n "$PREV_VERSION" ]]; then
-        NOTES_ARG="--notes-start-tag ${PREV_VERSION}"
-    else
-        NOTES_ARG=""
-    fi
-fi
-
-# Default BASE_REF for patch releases is main
-if [[ $IS_PATCH -eq 1 && $# -lt 2 ]]; then
-    BASE_REF="origin/main"
+    TAG=${VERSION}.0
 fi
 
 # Install GitHub CLI if not available
@@ -88,42 +62,33 @@ git fetch origin
 git checkout $BASE_REF
 
 git log -1
-if [[ $IS_PATCH -eq 1 ]]; then
-    BRANCH=${MAJOR_MINOR}
-else
-    BRANCH=${VERSION}
+
+# Use the same set of remote tags for duplicate detection and release notes.
+REMOTE_REFS=$(git ls-remote --tags --refs origin)
+REMOTE_TAGS=$(cut -f2 <<< "$REMOTE_REFS" | sed 's|^refs/tags/||')
+if git rev-parse --verify --quiet "$TAG" >/dev/null || grep -Fqx "$TAG" <<< "$REMOTE_TAGS"; then
+    echo "Tag $TAG already exists. Aborting."
+    exit 1
 fi
 
-echo
-if [[ $IS_PATCH -eq 1 ]]; then
-echo "Creating new tag '${VERSION}' on '${BASE_REF}' based on the above commit."
-else
-echo "Creating new release branch '${BRANCH}' based on the above commit."
-fi
-echo
-
-# Create release branch and/or tag
-if [[ $IS_PATCH -eq 1 ]]; then
-    TAG=${VERSION}
-    # Ensure tag doesn't already exist locally or remotely
-    if git rev-parse "$TAG" >/dev/null 2>&1 || git ls-remote --tags origin | grep -q "refs/tags/$TAG$"; then
-        echo "Tag $TAG already exists. Aborting."
-        false
-    fi
-    git tag $TAG
-    git push origin $TAG
-else
-    TAG=${VERSION}.0
-    # Ensure tag doesn't already exist locally or remotely
-    if git rev-parse "$TAG" >/dev/null 2>&1 || git ls-remote --tags origin | grep -q "refs/tags/$TAG$"; then
-        echo "Tag $TAG already exists. Aborting."
-        false
-    fi
-    git checkout -b $BRANCH
-    git push origin $BRANCH
-    git tag $TAG
-    git push origin $TAG
+# Include the target in version order and take its immediate stable predecessor.
+# Arithmetic on the version misses skipped patches and the last patch of a minor.
+PREV_VERSION=$(
+    printf '%s\n' "$REMOTE_TAGS" "$TAG" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V |
+        awk -v target="$TAG" '$0 == target {print previous; exit} {previous = $0}'
+)
+NOTES_ARGS=()
+if [[ -n "$PREV_VERSION" ]]; then
+    NOTES_ARGS=(--notes-start-tag "$PREV_VERSION")
 fi
 
-# Make a new release
-gh release create $TAG --verify-tag --generate-notes --title $TAG $NOTES_ARG
+if [[ "$VERSION" != "$TAG" ]]; then
+    echo "Creating new release branch '$VERSION' based on the above commit."
+    git checkout -b "$VERSION"
+    git push origin "$VERSION"
+fi
+echo "Creating new tag '$TAG' on '$BASE_REF' based on the above commit."
+git tag "$TAG"
+git push origin "$TAG"
+
+gh release create "$TAG" --verify-tag --generate-notes --title "$TAG" "${NOTES_ARGS[@]}"

@@ -370,9 +370,11 @@ export function issueBody(feedback: Feedback, sender: Pick<Sender, "client">): s
   return noMentions([facts.join(" · "), ...sections, footer].join("\n\n"));
 }
 
-// A lone surrogate becomes U+FFFD (as String.prototype.toWellFormed does):
-// encodeURIComponent throws on one.
-const wellFormed = (value: string) => value.replace(/\p{Cs}/gu, "�");
+// Match the query serialization below: spaces become '+' and parentheses
+// cost three characters each. Only the value counts against the budget.
+function encodedBodyLength(body: string): number {
+  return new URLSearchParams({ body }).toString().length - "body=".length;
+}
 
 /**
  * A link that opens the issue prefilled, for the user to read and submit
@@ -382,16 +384,16 @@ export function issueLink(
   feedback: Feedback,
   sender: Pick<Sender, "client">,
 ): { url: string; cut: boolean } {
-  let body = wellFormed(issueBody(feedback, sender));
-  const cut = encodeURIComponent(body).length > MAX_ISSUE_LINK_BODY_ENCODED;
+  let body = issueBody(feedback, sender);
+  const cut = encodedBodyLength(body) > MAX_ISSUE_LINK_BODY_ENCODED;
   if (cut) {
     const note =
       "…\n\n_The feedback was cut here to fit the link; add the rest before submitting._";
-    const budget = MAX_ISSUE_LINK_BODY_ENCODED - encodeURIComponent(note).length;
+    const budget = MAX_ISSUE_LINK_BODY_ENCODED - encodedBodyLength(note);
     // The longest start of the body whose encoding fits, never ending on half
-    // of a surrogate pair (which cannot be encoded).
+    // of a surrogate pair.
     const whole = (n: number) => (/[\uD800-\uDBFF]/.test(body[n - 1] ?? "") ? n - 1 : n);
-    const fits = (n: number) => encodeURIComponent(body.slice(0, whole(n))).length <= budget;
+    const fits = (n: number) => encodedBodyLength(body.slice(0, whole(n))) <= budget;
     let lo = 0;
     let hi = Math.min(body.length, budget);
     while (lo < hi) {
@@ -402,7 +404,7 @@ export function issueLink(
     const end = whole(lo);
     body = `${body.slice(0, end)}${note}`;
   }
-  const query = new URLSearchParams({ title: wellFormed(issueTitle(feedback)), body });
+  const query = new URLSearchParams({ title: issueTitle(feedback), body });
   return { url: `https://github.com/${FEEDBACK_REPO}/issues/new?${query}`, cut };
 }
 

@@ -1,6 +1,7 @@
 import { prisma } from "@traceroot/core";
 import {
   publishDatasetVersion,
+  withReviewAfterEdit,
   canonicalJson,
   DatasetNotFound,
   type TestCaseSeed,
@@ -134,12 +135,12 @@ export async function saveResultToDataset(opts: {
         // logical testCaseId is preserved, so lineage is unbroken.
         const cases = current.map((c) =>
           c.testCaseId === result.testCaseId
-            ? {
+            ? withReviewAfterEdit(c, {
                 ...c,
                 input: inputProvided ? encodeEditedText(c.input, opts.input ?? "") : c.input,
                 expected: resolveExpected(c.expected),
                 metadata: metadataProvided ? opts.metadata : c.metadata,
-              }
+              })
             : c,
         );
         return { cases, focusTestCaseId: result.testCaseId };

@@ -240,6 +240,31 @@ describe("buildAlertBlocks", () => {
     expect(outcome).toHaveLength(3000);
   });
 
+  it("gives a long trace link its own section when both links cannot fit together", () => {
+    const value = "注文".repeat(150);
+    const message = buildAlertBlocks({
+      ...alertBase,
+      filters: [{ field: "metadata", key: "query", op: "contains", value }],
+    });
+    const [, alert, traces] = sectionTexts(message);
+    expect(alert).toMatch(/\|View alert>$/);
+    expect(traces).toMatch(/\|View traces>$/);
+    expect(traces.length).toBeLessThanOrEqual(3000);
+    expect(traces).toContain(encodeURIComponent(value));
+  });
+
+  it("keeps the alert link intact when a valid trace filter expands past Slack's section limit", () => {
+    const message = buildAlertBlocks({
+      ...alertBase,
+      filters: [{ field: "metadata", key: "query", op: "contains", value: "注文".repeat(180) }],
+    });
+    const [outcome, links] = sectionTexts(message);
+    expect(outcome).toContain("注文".repeat(180));
+    expect(links).toContain("|View alert>");
+    expect(links).not.toContain("/traces?");
+    expect(links).toContain("too long");
+  });
+
   it("never truncates the outcome mid-way through an escaped entity", () => {
     // escapeMrkdwn runs before the 3000-char cut, so a measure built entirely
     // of "&" expands to a run of "&amp;" that straddles the cut boundary —

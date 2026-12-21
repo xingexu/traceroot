@@ -101,7 +101,8 @@ it("queries by project + stable testCaseId, scoped to this dataset, newest first
   // mounted under a specific datasetId — so results are scoped through the run's
   // dataset, never surfacing runs from another dataset that reused the id.
   expect(args.where).toEqual({ projectId: "p1", testCaseId: "case-1", run: { datasetId: "ds1" } });
-  expect(args.orderBy).toEqual({ createTime: "desc" });
+  // An older run's result can be ingested last. Sort by the timestamp shown in the panel.
+  expect(args.orderBy).toEqual([{ run: { startedAt: "desc" } }, { runId: "desc" }]);
 });
 
 it("returns an empty list for a case no run has measured", async () => {

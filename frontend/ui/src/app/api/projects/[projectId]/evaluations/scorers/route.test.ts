@@ -32,6 +32,7 @@ vi.mock("@/lib/auth-helpers", () => ({
 }));
 
 import { GET } from "./route";
+import { GET as getFamily } from "./[name]/route";
 import type { ScorerRow } from "@/lib/eval/scorer-registry";
 
 const params = { params: Promise.resolve({ projectId: "p1" }) };
@@ -90,6 +91,32 @@ it("aggregates observed scores into one row per (name, version) with usage and p
   expect(prismaMock.evaluationRun.findMany).toHaveBeenCalledTimes(1);
 });
 
+it("uses the same newest definition in the catalog and family for tied start times", async () => {
+  prismaMock.score.findMany.mockResolvedValue([]);
+  const runs = ["run_a", "run_b"].map((id, index) => ({
+    id,
+    startedAt: new Date("2026-07-21T00:00:00Z"),
+    scorers: [{ name: "accuracy", version: "v1", model: index ? "new" : "old" }],
+  }));
+  // A stable sort can return equal timestamps in insertion order in both queries.
+  prismaMock.evaluationRun.findMany.mockImplementation(({ orderBy }) => {
+    const keys = Array.isArray(orderBy) ? orderBy : [orderBy];
+    const byId = keys.find((key) => key.id)?.id;
+    return byId === "desc" ? [...runs].reverse() : runs;
+  });
+
+  const [catalog] = await rows(await GET({} as never, params));
+  const family = await getFamily({} as never, {
+    params: Promise.resolve({ projectId: "p1", name: "accuracy" }),
+  });
+  const { versions } = await family.json();
+  expect([catalog.model, versions[0].model]).toEqual(["new", "new"]);
+  expect(prismaMock.evaluationRun.findMany.mock.calls[1][0].orderBy).toEqual([
+    { startedAt: "asc" },
+    { id: "asc" },
+  ]);
+});
+
 it("carries the SDK-declared config through from the run manifests", async () => {
   prismaMock.score.findMany.mockResolvedValue([scoreRow()]);
   prismaMock.evaluationRun.findMany.mockResolvedValue([
@@ -120,9 +147,19 @@ it("surfaces scorer errors and tolerates a score with no linked result", async (
   const v1 = (await rows(await GET({} as never, params)))[0];
   expect(v1.errorCount).toBe(1);
   expect(v1.recentErrors[0].message).toBe("judge timed out");
+  expect(v1.passRate).toBeNull();
   // A score whose result row is absent contributes no run/evaluation usage.
   expect(v1.runCount).toBe(0);
   expect(v1.evaluationCount).toBe(0);
+});
+
+it("excludes failed judgments even when the reporter also sent a pass flag", async () => {
+  prismaMock.score.findMany.mockResolvedValue([
+    scoreRow({ numericValue: 0, passed: false }),
+    scoreRow({ numericValue: null, error: "judge timed out", passed: true }),
+  ]);
+  const [v1] = await rows(await GET({} as never, params));
+  expect(v1).toMatchObject({ scoreCount: 1, errorCount: 1, passRate: 0 });
 });
 
 it("returns an empty catalog for a project that has never scored", async () => {

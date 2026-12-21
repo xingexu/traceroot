@@ -125,6 +125,37 @@ class TestProcessS3Traces:
         # Only the root-bearing trace is passed; the child-only late_trace is not.
         assert traces_with_root == {root_trace}
 
+    @pytest.mark.parametrize("is_evaluation", [0, 1])
+    def test_late_llm_child_refreshes_cost_only_for_a_stored_evaluation(
+        self, mock_s3, mock_ch, monkeypatch, is_evaluation
+    ):
+        # The root and TASK were processed first, so only the stored trace
+        # identifies this LLM call as part of an evaluation.
+        child = make_span(
+            TRACE_HEX,
+            SPAN_HEX,
+            parent_span_id_hex="cc" * 8,
+            attributes=[
+                make_attr("traceroot.span.type", "LLM"),
+                make_attr("llm.cost.total", 0.125),
+            ],
+        )
+        mock_s3.download_json.return_value = make_otel_payload([child])
+        mock_ch.query.return_value.result_rows = [(TRACE_HEX, is_evaluation)]
+        derive = MagicMock()
+        monkeypatch.setattr("worker.ingest_tasks._update_eval_result_costs", derive)
+
+        process_s3_traces(s3_key="late.json", project_id="proj-1")
+
+        mock_ch.insert_traces_batch.assert_not_called()
+        assert mock_ch.insert_spans_batch.call_args.args[0][0]["cost"] == 0.125
+        mock_ch.query.assert_called_once()
+        assert "is_evaluation" in mock_ch.query.call_args.args[0]
+        if is_evaluation:
+            derive.assert_called_once_with("proj-1", {TRACE_HEX}, mock_ch)
+        else:
+            derive.assert_not_called()
+
     def test_missing_root_probe_is_scoped_to_the_project(self, mock_s3, mock_ch):
         """The probe names project_id, the sort-key prefix it needs to prune on."""
         late_trace = "cc" * 16

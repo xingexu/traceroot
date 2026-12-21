@@ -159,10 +159,40 @@ Pass `complete=` (Python) / `complete:` (TypeScript) — a function taking the m
 
 ## What a scorer can return
 
-- a **boolean** or **number**,
-- a **`Score`** — `Score(name, value, comment=None, metadata=None)`,
-- a **list of `Score`s**, or a **`{metric: value}`** map, for a scorer that emits several metrics,
+- a **boolean**, **number** or **categorical string**,
+- a **`Score`** with a name, value and optional comment and metadata,
+- a **list of scores**, or a **metric map** such as `{"accuracy": 1, "complete": true}` with a scalar value per metric,
 - a **`DeferredScore`** — a score awaiting human or async review. It's recorded as pending, never as a zero.
+
+Both SDKs interpret a map containing either `name` or `value` as a single score and require both fields. For example, `{"value": 1, "accuracy": true}` produces a scorer error.
+
+To record a numeric task output as `value` alongside its accuracy, return a list. Python takes `Score` instances and TypeScript takes objects matching the `Score` type.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from traceroot import Score
+
+    def grade(input, output, expected=None):
+        return [
+            Score(name="value", value=output),
+            Score(name="accuracy", value=output == expected),
+        ]
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import type { Score, ScorerContext } from "@traceroot-ai/traceroot";
+
+    function grade({ output, expected }: ScorerContext): Score[] {
+      return [
+        { name: "value", value: Number(output) },
+        { name: "accuracy", value: output === expected },
+      ];
+    }
+    ```
+  </Tab>
+</Tabs>
 
 ## Next steps
 

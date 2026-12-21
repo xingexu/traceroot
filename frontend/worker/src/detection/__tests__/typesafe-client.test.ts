@@ -303,6 +303,13 @@ describe("callSystemOne (stubbed fetch)", () => {
 
     const delayCases: Array<[string, Record<string, string>, number]> = [
       ["an HTTP-date retry-after", { "retry-after": HTTP_DATE_IN_2S }, 2_000],
+      [
+        "retry-after when retry-after-ms is blank",
+        { "retry-after-ms": "", "retry-after": "2" },
+        2_000,
+      ],
+      ["backoff when retry-after-ms is blank", { "retry-after-ms": " " }, 500],
+      ["backoff when retry-after is negative", { "retry-after": "-1" }, 500],
       ["an unparseable retry-after", { "retry-after": "in a bit" }, 500],
       ["a negative retry-after-ms", { "retry-after-ms": "-250" }, 500],
       ["a non-numeric retry-after-ms", { "retry-after-ms": "later" }, 500],
