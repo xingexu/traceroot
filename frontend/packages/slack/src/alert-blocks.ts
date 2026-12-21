@@ -11,7 +11,13 @@ import {
   type AlertSeverity,
   type AlertThresholdOperator,
 } from "@traceroot/core";
-import { escapeMrkdwn, formatWindowRange, truncate, truncateEscaped } from "./block-kit.ts";
+import {
+  SECTION_LIMIT,
+  escapeMrkdwn,
+  formatWindowRange,
+  truncate,
+  truncateEscaped,
+} from "./block-kit.ts";
 
 const HEADER_LIMIT = 150;
 
@@ -137,6 +143,19 @@ export function describeAlertOutcome(params: AlertBlockParams, plainText = false
   return `${label} was ${valueText}, ${ALERT_THRESHOLD_OPERATOR_PHRASES[thresholdOperator]} the ${thresholdText} threshold, over the last ${window}.`;
 }
 
+// Percent-encoded filters can fill a section. Cutting a link loses both
+// its closing delimiter and part of the filter JSON.
+function linkSections(links: string[]) {
+  const rows = links.map((link) =>
+    link.length <= SECTION_LIMIT ? link : "This link is too long for Slack.",
+  );
+  const combined = rows.join(" · ");
+  return (combined.length <= SECTION_LIMIT ? [combined] : rows).map((text) => ({
+    type: "section",
+    text: { type: "mrkdwn", text },
+  }));
+}
+
 export function buildAlertBlocks(params: AlertBlockParams): AlertSlackMessage {
   const { appBaseUrl, projectId, alertId, name, severity, previousSeverity } = params;
   const { windowStart, windowEnd } = params;
@@ -169,7 +188,7 @@ export function buildAlertBlocks(params: AlertBlockParams): AlertSlackMessage {
       type: "section",
       text: { type: "mrkdwn", text: truncateEscaped(escapeMrkdwn(outcome + where)) },
     },
-    { type: "section", text: { type: "mrkdwn", text: truncate(links.join(" · ")) } },
+    ...linkSections(links),
     { type: "context", elements: [{ type: "mrkdwn", text: footer }] },
   ];
 
