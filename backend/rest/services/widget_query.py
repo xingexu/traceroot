@@ -13,7 +13,7 @@ from typing import Any
 from db.clickhouse import get_clickhouse_client
 from db.clickhouse.query_settings import READ_QUERY_SETTINGS
 from rest.schemas.dashboards import WidgetFilter, WidgetSpec
-from rest.services.filters.translate import MAX_KEY_LENGTH, keyed_map_match
+from rest.services.filters.translate import MAX_KEY_LENGTH, cost_filter_param, keyed_map_match
 from rest.services.widget_registry import KEYED_COLUMN_SLOT, REGISTRY, FieldDef, ViewDef
 from rest.sql_utils import escape_ilike, to_utc_naive
 
@@ -287,6 +287,8 @@ def compile_widget_query(
                 raise WidgetSpecError(
                     "filters", f"Value for '{flt.field}' must be numeric"
                 ) from None
+            if flt.field == "cost":
+                ch_type, param_value = cost_filter_param(param_value)
         conditions.append(_OP_SQL[flt.op].format(expr=f.expr, p=pname, t=ch_type))
         params[pname] = param_value
     where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
