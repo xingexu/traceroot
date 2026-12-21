@@ -131,6 +131,33 @@ describe("GET", () => {
 });
 
 describe("PATCH", () => {
+  it("keeps the original case id key when renaming a legacy UI dataset", async () => {
+    prismaMock.dataset.findFirst.mockResolvedValue({ ...stored, key: null, clientDatasetId: null });
+    await PATCH(jsonReq({ name: "renamed" }), params);
+    expect(patchData()).toEqual({ name: "renamed", key: "support" });
+  });
+
+  it("leaves the key for an older SDK to backfill when it owns the id", async () => {
+    prismaMock.dataset.findUnique.mockResolvedValue({
+      ...stored,
+      key: null,
+      clientDatasetId: "ds1",
+    });
+    await PATCH(jsonReq({ name: "renamed" }), params);
+    expect(patchData()).toEqual({ name: "renamed" });
+  });
+
+  it("returns a conflict when another legacy UI dataset already uses the name", async () => {
+    prismaMock.dataset.findFirst.mockResolvedValue({ ...stored, key: null, clientDatasetId: null });
+    prismaMock.dataset.update.mockRejectedValueOnce({
+      code: "P2002",
+      meta: { target: ["project_id", "lower(name::text)"] },
+    });
+    const res = await PATCH(jsonReq({ name: "Billing" }), params);
+    expect(res.status).toBe(409);
+    expect((await body(res)).error).toContain("already exists");
+  });
+
   it("updates only the fields present and echoes the dataset back", async () => {
     prismaMock.dataset.findFirst.mockResolvedValue({ id: "ds1" });
     prismaMock.dataset.update.mockResolvedValue({ ...stored, name: "renamed" });
