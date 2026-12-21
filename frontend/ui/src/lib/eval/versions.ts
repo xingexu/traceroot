@@ -84,7 +84,8 @@ export function contentSignature(seeds: TestCaseSeed[]): string {
     .map((s) => ({
       id: s.testCaseId,
       input: signatureField(decodeJsonValue(s.input), s.input),
-      expected: s.expected == null ? null : signatureField(decodeJsonValue(s.expected), s.expected),
+      // SQL NULL and JSON null both pull as a native null. A literal "null" string stays distinct.
+      expected: signatureField(decodeJsonValue(s.expected), s.expected),
       metadata: signatureField(s.metadata ?? null, null),
     }))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

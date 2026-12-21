@@ -188,6 +188,28 @@ describe("A4: publish an immutable version from changes", () => {
     );
   });
 
+  it("reuses the version when a pulled null answer was originally omitted", async () => {
+    const publish = (fields: Record<string, unknown>) =>
+      publishVersion(
+        req({
+          base_version_id: null,
+          changes: [{ op: "upsert", test_case_id: "tc_1", input: "question", ...fields }],
+        }),
+        dsParams("ds1"),
+      );
+    const first = await readJson(await publish({}));
+    const pulled = await readJson(
+      await readVersion(getReq(), versionParams(first.dataset_version_id as string)),
+    );
+    const [item] = pulled.items as Array<{ expected: unknown }>;
+    expect(item.expected).toBeNull();
+
+    const replay = await publish({ expected: item.expected });
+    expect(replay.status).toBe(200);
+    expect(await readJson(replay)).toEqual(first);
+    expect((await publish({ expected: "null" })).status).toBe(201);
+  });
+
   it("rejects a stale EXPLICIT base_version_id with 409 and the current version", async () => {
     const first = await publishVersion(
       req({ base_version_id: null, changes: [{ op: "upsert", test_case_id: "tc_1", input: "x" }] }),
