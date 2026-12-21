@@ -474,6 +474,29 @@ describe("buildJudgeInput", () => {
     expect(text).toContain(`output assistant: ${JSON.stringify(answer)}`);
   });
 
+  it("keeps inline OpenAI media out of the judge's budget without losing the question", () => {
+    const bytes = "AAAA".repeat(40_000);
+    const content = [
+      { type: "input_image", image_url: `data:image/png;base64,${bytes}` },
+      { type: "input_text", text: "Which item is missing?" },
+      { type: "input_audio", input_audio: { data: bytes, format: "wav" } },
+      { type: "input_file", filename: "order.pdf", file_data: bytes },
+      { type: "input_image", image_url: "https://example.org/items.png" },
+      { type: "input_file", file_id: "file-123" },
+    ];
+    const input = JSON.stringify([{ role: "user", content }]);
+    const { text, stats } = buildJudgeInput("t1", row({ span_kind: "LLM", input }));
+
+    expect(stats.pass).toBe(1);
+    expect(text).not.toContain("AAAA");
+    expect(text).toContain("input_image");
+    expect(text).toContain("wav");
+    expect(text).toContain("order.pdf");
+    expect(text).toContain("https://example.org/items.png");
+    expect(text).toContain("Which item is missing?");
+    expect(text).toContain("file-123");
+  });
+
   it("leaves the bytes of an inline file out of a message shown whole", () => {
     // The OpenTelemetry GenAI shape holds an inline file as base64, in a `blob` part's `content`.
     const message = (bytes: string | null) => ({

@@ -138,6 +138,25 @@ function partText(part: JsonValue): string {
   if (part.type === "image" || part.type === "image_url" || part.type === "file") {
     return `[${part.type}]`;
   }
+  // OpenAI Responses and Chat can embed base64 in otherwise useful descriptors.
+  // Keep file names, format and remote references without spending the budget on bytes.
+  if (
+    part.type === "input_image" &&
+    typeof part.image_url === "string" &&
+    /^data:/i.test(part.image_url)
+  ) {
+    return JSON.stringify({ ...part, image_url: "[image]" });
+  }
+  if (
+    part.type === "input_audio" &&
+    isObject(part.input_audio) &&
+    typeof part.input_audio.data === "string"
+  ) {
+    return JSON.stringify({ ...part, input_audio: { ...part.input_audio, data: "[audio]" } });
+  }
+  if (part.type === "input_file" && typeof part.file_data === "string") {
+    return JSON.stringify({ ...part, file_data: "[file]" });
+  }
   return JSON.stringify(part);
 }
 
