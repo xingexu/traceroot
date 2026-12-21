@@ -174,7 +174,9 @@ Default execution limits are:
 
 The gateway reserves a row beyond the returned result to detect truncation. If that row exists, it removes the sentinel and returns `truncated: true`. Queries that exceed the time, result-size, or memory limits fail; narrow the selected columns or time range and retry.
 
-On self-hosted deployments, operators can change the four ClickHouse caps with `CLICKHOUSE_SQL_MAX_EXECUTION_TIME`, `CLICKHOUSE_SQL_MAX_RESULT_ROWS`, `CLICKHOUSE_SQL_MAX_RESULT_BYTES`, and `CLICKHOUSE_SQL_MAX_MEMORY_USAGE`.
+On self-hosted deployments using the fallback client (`ENABLE_BILLING=false` with no `CLICKHOUSE_RO_PASSWORD`), set the four caps in `.env` and recreate the REST container. Use positive integers for `CLICKHOUSE_SQL_MAX_EXECUTION_TIME` (seconds), `CLICKHOUSE_SQL_MAX_RESULT_ROWS`, `CLICKHOUSE_SQL_MAX_RESULT_BYTES`, and `CLICKHOUSE_SQL_MAX_MEMORY_USAGE` (bytes).
+
+With the dedicated read-only account, ClickHouse enforces the caps in its settings profile. Keep the REST limits aligned with that profile because the gateway also uses `CLICKHOUSE_SQL_MAX_RESULT_ROWS` to reserve the extra row for truncation detection.
 
 Concurrency is not a queue. If either per-process slot limit is full, the API returns HTTP 429 with `Too many queries are running. Retry shortly.` and a one-second `Retry-After` header.
 
