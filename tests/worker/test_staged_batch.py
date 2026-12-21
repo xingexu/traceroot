@@ -335,6 +335,27 @@ class TestIngestTaskRetries:
         assert isinstance(result.result, UndecodableBatchError)
         assert f"Failed to process {KEY}.pb: DecodeError: " in caplog.text
 
+    @pytest.mark.parametrize("body", [b'{"resourceSpans":', b"\xff", b"[]", b"null"])
+    def test_corrupt_legacy_json_is_quarantined_on_the_first_attempt(self, s3, body):
+        key = f"{KEY}.json"
+        s3.download_json.side_effect = FakeS3({key: body}).download_json
+
+        result = process_s3_traces.apply(kwargs={**TASK_KWARGS, "s3_key": key}, throw=False)
+
+        s3.download_json.assert_called_once_with(key)
+        assert isinstance(result.result, UndecodableBatchError)
+        s3.copy_object.assert_called_once_with(key, key.replace("events/otel/", "events/failed/"))
+
+    def test_failed_legacy_json_download_is_retried(self, s3):
+        s3.download_json.side_effect = ConnectionError("S3 unreachable")
+
+        result = process_s3_traces.apply(
+            kwargs={**TASK_KWARGS, "s3_key": f"{KEY}.json"}, throw=False
+        )
+
+        assert s3.download_json.call_count == process_s3_traces.max_retries + 1
+        assert isinstance(result.result, ConnectionError)
+
     def test_batch_over_the_budget_fails_on_its_first_attempt(self, s3, monkeypatch, caplog):
         monkeypatch.setattr(settings.ingest, "max_spans", 1)
         s3.download_bytes.return_value = make_request().SerializeToString()

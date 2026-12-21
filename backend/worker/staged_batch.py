@@ -8,10 +8,11 @@ stored under:
 - ``.json``: the request already decoded to OTLP JSON.
 
 Every format loads to the same dict, so the transform cannot tell them apart.
-A ``.pb`` or ``.pb.gz`` body that doesn't decode raises ``UndecodableBatchError``:
+A body that doesn't decode raises ``UndecodableBatchError``:
 the stored bytes never change, so no later attempt could decode them either.
 """
 
+import json
 import zlib
 from typing import TYPE_CHECKING, Any
 
@@ -56,11 +57,12 @@ def load_staged_batch(s3_service: "S3Service", s3_key: str) -> dict:
         dict: The batch as camelCase OTLP JSON, the form ``MessageToDict`` renders.
 
     Raises:
-        UndecodableBatchError: If the key ends in none of the known suffixes, or a
-            ``.pb`` or ``.pb.gz`` body can't be decoded: invalid or truncated gzip,
+        UndecodableBatchError: If the key ends in none of the known suffixes, a
+            ``.json`` body isn't a UTF-8 JSON object, or a ``.pb`` or ``.pb.gz``
+            body can't be decoded: invalid or truncated gzip,
             gzip that unzips past the ingest limit, a protobuf that doesn't parse,
             or one holding more spans or objects than ``INGEST_MAX_SPANS`` or
-            ``INGEST_MAX_OBJECTS`` allow. The original error is its ``__cause__``.
+            ``INGEST_MAX_OBJECTS`` allow. Decode errors are kept as ``__cause__``.
             A failed download raises as it is, since another attempt may succeed.
     """
     if s3_key.endswith(".pb.gz"):
@@ -69,5 +71,11 @@ def load_staged_batch(s3_service: "S3Service", s3_key: str) -> dict:
         return _decode_body(s3_service.download_bytes(s3_key), gzipped=False)
     # Legacy: batches staged as OTLP JSON by an older API; remove once those tasks have drained.
     if s3_key.endswith(".json"):
-        return s3_service.download_json(s3_key)
+        try:
+            batch = s3_service.download_json(s3_key)
+        except (UnicodeDecodeError, json.JSONDecodeError) as e:
+            raise UndecodableBatchError(f"{type(e).__name__}: {e}") from e
+        if not isinstance(batch, dict):
+            raise UndecodableBatchError("Expected a JSON object for a staged OTLP batch")
+        return batch
     raise UndecodableBatchError(f"Unknown staged batch format: {s3_key}")
