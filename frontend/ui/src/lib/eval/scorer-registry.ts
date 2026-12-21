@@ -361,7 +361,8 @@ export function aggregateScorers(
       a.seenString = true;
       a.categories.set(s.stringValue, (a.categories.get(s.stringValue) ?? 0) + 1);
     }
-    if (s.passed !== null) {
+    // An errored attempt produced no verdict, even if the reporter sent a pass flag.
+    if (s.error === null && s.passed !== null) {
       a.passedTotal += 1;
       if (s.passed) a.passedTrue += 1;
     }

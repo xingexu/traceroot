@@ -120,9 +120,19 @@ it("surfaces scorer errors and tolerates a score with no linked result", async (
   const v1 = (await rows(await GET({} as never, params)))[0];
   expect(v1.errorCount).toBe(1);
   expect(v1.recentErrors[0].message).toBe("judge timed out");
+  expect(v1.passRate).toBeNull();
   // A score whose result row is absent contributes no run/evaluation usage.
   expect(v1.runCount).toBe(0);
   expect(v1.evaluationCount).toBe(0);
+});
+
+it("excludes failed judgments even when the reporter also sent a pass flag", async () => {
+  prismaMock.score.findMany.mockResolvedValue([
+    scoreRow({ numericValue: 0, passed: false }),
+    scoreRow({ numericValue: null, error: "judge timed out", passed: true }),
+  ]);
+  const [v1] = await rows(await GET({} as never, params));
+  expect(v1).toMatchObject({ scoreCount: 1, errorCount: 1, passRate: 0 });
 });
 
 it("returns an empty catalog for a project that has never scored", async () => {
