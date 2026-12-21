@@ -11,17 +11,19 @@ traceroot traces [Mastra](https://mastra.ai) agents in TypeScript with the `@tra
 <Tabs>
   <Tab title="TypeScript">
     ```bash
-    npm install @traceroot-ai/mastra @mastra/core @mastra/observability
+    npm install @traceroot-ai/mastra @mastra/core @mastra/observability @ai-sdk/anthropic
     ```
   </Tab>
 </Tabs>
 
 ## Set up
 
-Configure traceroot as an exporter in your Mastra instance:
+Set `TRACEROOT_API_KEY` and `ANTHROPIC_API_KEY` in your environment. In a TypeScript module, configure the exporter and register the agent with Mastra.
 
 ```typescript
 import { Mastra } from '@mastra/core';
+import { Agent } from '@mastra/core/agent';
+import { anthropic } from '@ai-sdk/anthropic';
 import { Observability } from '@mastra/observability';
 import { TraceRootExporter } from '@traceroot-ai/mastra';
 
@@ -29,33 +31,11 @@ const exporter = new TraceRootExporter({
   apiKey: process.env.TRACEROOT_API_KEY,
 });
 
-const mastra = new Mastra({
-  agents: { /* your agents */ },
-  observability: new Observability({
-    configs: {
-      traceroot: {
-        serviceName: 'my-mastra-app',
-        exporters: [exporter],
-      },
-    },
-  }),
-});
-```
-
-## Usage
-
-Once configured, all agent calls are traced automatically:
-
-```typescript
-import { Agent } from '@mastra/core/agent';
-import { anthropic } from '@ai-sdk/anthropic';
-
 const weatherAgent = new Agent({
   id: 'weatherAgent',
   name: 'Weather Agent',
   instructions: 'You are a helpful weather assistant.',
   model: anthropic('claude-haiku-4-5-20251001'),
-  tools: { /* your tools */ },
 });
 
 const mastra = new Mastra({
@@ -69,7 +49,13 @@ const mastra = new Mastra({
     },
   }),
 });
+```
 
+## Usage
+
+In the same module, call the registered agent and flush the exporter before the script exits.
+
+```typescript
 const agent = mastra.getAgent('weatherAgent');
 
 // tracingOptions.metadata sets the traceroot session and user
