@@ -263,6 +263,34 @@ describe("A4: publish an immutable version from changes", () => {
     expect((await readJson(res)).limit).toBe(1000);
   });
 
+  it("resets review only for cases whose published content changed", async () => {
+    const changes = [
+      { op: "upsert", test_case_id: "edited", input: "x", expected: "original" },
+      { op: "upsert", test_case_id: "same", input: { a: 1, b: 2 } },
+    ];
+    const first = await publishVersion(req({ base_version_id: null, changes }), dsParams("ds1"));
+    const base = (await readJson(first)).dataset_version_id;
+    const original = fakePrisma.testCase.rows.filter((row) => row.datasetVersionId === base);
+    for (const row of original) row.review = "ready";
+
+    const edited = await publishVersion(
+      req({
+        base_version_id: base,
+        changes: [
+          { ...changes[0], expected: "corrected" },
+          { ...changes[1], input: { b: 2, a: 1 }, expected: null },
+        ],
+      }),
+      dsParams("ds1"),
+    );
+    expect(edited.status).toBe(201);
+    const next = (await readJson(edited)).dataset_version_id;
+    const cases = fakePrisma.testCase.rows.filter((row) => row.datasetVersionId === next);
+    expect(cases.find((row) => row.testCaseId === "edited")?.review).toBe("needs_review");
+    expect(cases.find((row) => row.testCaseId === "same")?.review).toBe("ready");
+    expect(original.map((row) => row.review)).toEqual(["ready", "ready"]);
+  });
+
   it("stores input/expected JSON-encoded so native types round-trip (real SDK payloads)", async () => {
     // The SDK sends native JSON values; the backend must not lose type info. A genuine
     // JSON-looking string must be stored quoted so it is distinguishable from the value.

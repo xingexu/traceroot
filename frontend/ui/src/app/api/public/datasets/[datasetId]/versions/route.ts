@@ -9,6 +9,7 @@ import {
 import { requireEvalApiKeyProject } from "@/lib/eval/auth";
 import {
   publishDatasetVersion,
+  withReviewAfterEdit,
   resolvePublicDataset,
   DatasetNotFound,
   VersionConflict,
@@ -112,6 +113,13 @@ export async function POST(request: Request, { params }: RouteParams) {
             addedBy: prev?.addedBy ?? null,
             createTime: prev?.createTime, // preserve for existing; new cases default to now
           });
+        }
+        // A batch can touch the same case more than once. Compare its final content.
+        for (const seed of current) {
+          const edited = byId.get(seed.testCaseId);
+          if (edited && edited !== seed) {
+            byId.set(seed.testCaseId, withReviewAfterEdit(seed, edited));
+          }
         }
         return {
           cases: [...byId.values()],
