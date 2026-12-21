@@ -86,11 +86,12 @@ _DATA_URL_RE = re.compile(
     re.ASCII,
 )
 # Text right after a data URL's base64 run that shows the base64 goes on: a URL-safe
-# character, or a line break and more base64. The line break is CR or LF, or a JSON
-# escape of one ("\n" or "\u000a", or "\\n" in JSON encoded twice).
+# character, a JSON-escaped slash, or a line break and more base64. The line break
+# is CR or LF, or a JSON escape of one ("\n" or "\u000a", or "\\n" in JSON encoded twice).
 _BASE64_CONTINUES_RE = re.compile(
-    r"[-_]|(?:[\r\n]|\\++(?:[rn]|u000[aAdD]))++[A-Za-z0-9+/]", re.ASCII
+    r"[-_]|\\++/|(?:[\r\n]|\\++(?:[rn]|u000[aAdD]))++[A-Za-z0-9+/]", re.ASCII
 )
+_ESCAPED_ASCII_RE = re.compile(r"\\++u(00[0-9a-fA-F]{2})")
 _BASE64_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}", re.ASCII)
 # A JSON string whose whole value is base64, unless it is an object key (which ":"
 # follows). The possessive run never backtracks, so a run that a quote does not
@@ -211,7 +212,14 @@ class _Extractor:
 
     def _replace_data_url(self, match: re.Match[str]) -> str:
         data = match.group("data")
-        # Padding ends base64, so only an unpadded run can be part of a longer one.
+        # JSON encoders can escape base64 characters (including padding).
+        # Replacing just the prefix would corrupt the image left inline.
+        escaped = _ESCAPED_ASCII_RE.match(match.string, match.end())
+        if escaped:
+            char = chr(int(escaped.group(1), 16))
+            if char == "=" or (not data.endswith("=") and _BASE64_RE.fullmatch(char)):
+                return match.group(0)
+        # Padding ends base64, so only an unpadded run can continue onto another line.
         # Storing that part would keep a fragment, so the whole URL stays inline.
         if not data.endswith("=") and _BASE64_CONTINUES_RE.match(match.string, match.end()):
             return match.group(0)

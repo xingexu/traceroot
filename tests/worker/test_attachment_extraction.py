@@ -273,6 +273,32 @@ UNICODE_ESCAPED_ENCODINGS = [
 
 
 class TestWrappedAndUrlSafeDataUrls:
+    @pytest.mark.parametrize(
+        ("char", "escape"),
+        [("/", r"\/"), ("/", r"\u002f"), ("+", r"\u002B"), ("=", r"\u003d"), ("B", r"\u0042")],
+    )
+    @pytest.mark.parametrize("nested", [False, True])
+    def test_escaped_base64_in_data_url_is_left_intact(self, char, escape, nested):
+        # A 2x2 PNG containing both slash and plus, independent of zlib version.
+        data = (
+            "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAA"
+            "DklEQVR4nGOor2eorwcABfoB/Sw+GpIAAAAASUVORK5CYII="
+        )
+        url = "data:image/png;base64," + data
+        text = json.dumps({"url": url}).replace(data, data.replace(char, escape))
+        assert json.loads(text)["url"] == url
+        if nested:
+            text = json.dumps([text])
+        row = span(input=text)
+        s3 = FakeS3()
+
+        result = extract_attachments(s3, PROJECT, [], [row])
+
+        assert row["input"] == text
+        assert s3.heads == []
+        assert (result.referenced, result.omitted) == (0, 0)
+        assert attachment_extraction.without_inline_images(text) == text
+
     @pytest.mark.parametrize(("image", "mime"), WRAPPED_IMAGES)
     @pytest.mark.parametrize("width", [64, 76])
     @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
