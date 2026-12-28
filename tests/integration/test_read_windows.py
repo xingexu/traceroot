@@ -77,6 +77,12 @@ def test_suggestions(samples, monkeypatch, module):
     assert {row["value"] for row in names} == {"200", "399"}
     models = reader.get_distinct_span_values(PROJECT, "model_name", START, END)
     assert {row["value"] for row in models} == {"200", "399"}
+    # Adjacent windows within the same minute must not share the first answer.
+    next_end = END + timedelta(milliseconds=1)
+    names = reader.get_distinct_trace_values(PROJECT, "name", END, next_end)
+    assert [row["value"] for row in names] == ["400"]
+    models = reader.get_distinct_span_values(PROJECT, "model_name", END, next_end)
+    assert [row["value"] for row in models] == ["400"]
 
 
 def test_findings(samples, monkeypatch):

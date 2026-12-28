@@ -5,7 +5,7 @@ Pure logic — get_model_price is patched, so no DB/ClickHouse is needed.
 
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -966,3 +966,26 @@ def test_aggregate_page_order_breaks_time_ties_by_id(method_name, page_order, re
     page_query = " ".join(client.query.call_args_list[0].args[0].split())
     assert page_order in page_query
     assert page_query.endswith(result_order)
+
+
+@pytest.mark.parametrize("method_name", ["list_traces", "list_sessions", "list_users"])
+def test_list_window_bounds_use_half_open_interval(method_name):
+    """Every list surface treats [start_after, end_before) identically as half-open
+    (inclusive lower bound, exclusive upper bound) across both data and count queries,
+    and binds both timestamps as UTC with millisecond precision.
+    """
+    results = iter([_rows([]), _rows([[0]])])
+    service, client = _make_service(lambda *a, **kw: next(results))
+
+    start = datetime(2026, 6, 1, 5, 30, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    end = datetime(2026, 6, 2, 5, 30, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    getattr(service, method_name)(project_id="p1", start_after=start, end_before=end)
+
+    for call in client.query.call_args_list:
+        sql = call.args[0]
+        params = call.kwargs["parameters"]
+        assert "t.trace_start_time >= {start_after:DateTime64(3)}" in sql
+        assert "t.trace_start_time < {end_before:DateTime64(3)}" in sql
+        assert "t.trace_start_time <= {end_before:DateTime64(3)}" not in sql
+        assert params["start_after_64"] == datetime(2026, 6, 1, tzinfo=UTC)
+        assert params["end_before_64"] == datetime(2026, 6, 2, tzinfo=UTC)

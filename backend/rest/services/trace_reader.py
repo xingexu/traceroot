@@ -112,8 +112,8 @@ def _evaluation_trace_ids(
     ``environment`` is the customer's own deployment tag — free text passed straight
     through from ``TRACEROOT_ENVIRONMENT`` — so overloading it as the evaluation marker
     would make a team that names a pre-prod stack "evaluation" lose its entire trace list.
-    ``is_evaluation`` is set by ingest from the SDK's eval span kinds and a customer cannot
-    collide with it. It is ``UInt8 DEFAULT 0``, never NULL.
+    ``is_evaluation`` is set by ingest only for spans the SDK's eval engine stamped, so a
+    customer's own span kind cannot collide with it. It is ``UInt8 DEFAULT 0``, never NULL.
 
     A trace_id SET, never a predicate on a deduped row: ingest makes the flag monotonic
     only within a batch, so a later batch carrying only non-eval-kind spans rewrites the
@@ -226,9 +226,17 @@ def windowed_evaluation_exclusion(start_param: str, end_param: str) -> str:
     return f"trace_id NOT IN {_evaluation_trace_ids(start_param, end_param)}"
 
 
-def _floor_minute(dt: datetime | None) -> datetime | None:
-    """Truncate a datetime to the whole minute (for the distinct-values cache key)."""
-    return dt.replace(second=0, microsecond=0) if dt is not None else None
+def discovery_cache_window(
+    start: datetime, end: datetime | None
+) -> tuple[datetime, datetime | None]:
+    """Absorb render jitter without merging disjoint windows in the same minute."""
+    # Two windows at least a minute long with starts in the same minute overlap.
+    # For shorter scans, rounding both ends could cache an entirely unrelated answer.
+    if end is not None and end - start < timedelta(minutes=1):
+        return start, end
+    return start.replace(second=0, microsecond=0), (
+        end.replace(second=0, microsecond=0) if end is not None else None
+    )
 
 
 def default_lookback_start(normalized_end: datetime | None) -> datetime:
@@ -325,7 +333,7 @@ class TraceReaderService:
         # the image route and the live view read it from worker threads.
         self._trace_start_cache: dict[tuple[str, str, bool], tuple[float, datetime]] = {}
         self._trace_start_lock = threading.Lock()
-        # Distinct-value dropdown cache: (table, project, column, floor(start), floor(end))
+        # Distinct-value dropdown cache: (table, project, column, window start, window end)
         # -> (expiry, rows). Short TTL; bounded to DISTINCT_VALUES_CACHE_MAX entries.
         self._distinct_cache: dict[tuple, tuple[float, list[dict]]] = {}
 
@@ -437,16 +445,11 @@ class TraceReaderService:
         # always sends a window; this bounds a direct API caller that omits one.
         if normalized_start is None:
             normalized_start = default_lookback_start(normalized_end)
-        # Quantize the cache key to whole minutes so per-render jitter in the window
-        # bounds (the UI recomputes "now - duration" every render) can't trivially
-        # bypass the cache and force a fresh full-project GROUP BY on every open. The
-        # 30s TTL already accepts this much staleness in the returned option list.
         cache_key = (
             table,
             project_id,
             column,
-            _floor_minute(normalized_start),
-            _floor_minute(normalized_end),
+            *discovery_cache_window(normalized_start, normalized_end),
         )
         now = time.time()
         cached = self._distinct_cache.get(cache_key)
@@ -1697,11 +1700,11 @@ class TraceReaderService:
             params["search_kw"] = f"%{escape_ilike(search_query)}%"
 
         # Date range filtering
-        if start_after:
+        if start_after is not None:
             conditions.append("t.trace_start_time >= {start_after:DateTime64(3)}")
             params["start_after"] = to_utc_naive(start_after)
 
-        if end_before:
+        if end_before is not None:
             conditions.append("t.trace_start_time < {end_before:DateTime64(3)}")
             params["end_before"] = to_utc_naive(end_before)
 
